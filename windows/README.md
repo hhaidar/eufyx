@@ -26,7 +26,10 @@ Windows 11's rounded corners, so the frame and the app read as one surface.
 
 **Cameras tab (home).** A card per camera: the latest event picture, state, signal, battery, a power switch, a
 motion-detection switch, a snooze bell for its notifications, and Live · Playback · Events. Drag a card to reorder
-(the order is saved). Locks, HomeBases and other devices are listed below the cameras. The home screen as last seen
+(the order is saved). eufy Baby's monitors (models T83xx) have their own heading after the security cameras; the Smart
+Sock and its base are devices, not cameras. A camera is offline with no Wi-Fi at all or when the cloud's 1131
+(`deviceStatus`) is false (a camera without a HomeBase out of reach keeps its last signal reading). Locks, HomeBases
+and other devices are listed below the cameras. The home screen as last seen
 is cached, so it appears at once on launch.
 
 **Player.** Live and the recordings are one view. The timeline keeps the playhead fixed in the middle and the day
@@ -212,7 +215,8 @@ Command line: `--tray` starts hidden in the tray (what "Start with Windows" uses
   each gets are in [`android/README.md`](../android/README.md), Status), and a camera model in no table still gets
   live view and events. Pan/tilt cameras other than the S4 get the pad, zoom, turn speed and presets; aiming,
   tracking, linkage, calibration, cruise, the default angle and the lens picker are the S4's. Cameras without a
-  HomeBase stream with the SDK's own-session start (untested).
+  HomeBase stream with the SDK's own-session start (live verified on a T8354; their events, 24/7 and settings are
+  untested).
 
 - The protocol notes live in [`android/core/PROTOCOL.md`](../android/core/PROTOCOL.md) and
   [`research/`](../research/); module docs in each `.rs` file say which Kotlin file it ports.

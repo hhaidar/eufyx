@@ -1,16 +1,18 @@
 // eufyX web — the Cameras page: a card per camera (picture, on/off switch, Live · Playback · Events, signal and
-// power), then the other devices (HomeBases first). Both groups can be rearranged by dragging; the order is saved
-// in this browser.
+// power), eufy Baby's monitors under their own heading, then the other devices (HomeBases first). Each group can be
+// rearranged by dragging; the order is saved in this browser.
 
 import { h, ic, icon, prefs, plural, signalBars, batteryBadge, spinner, toast, devicePic } from "./util.js";
 import {
-  store, subscribe, cameras, otherDevices, camState, canSwitchPower, recordsContinuously, isWired, isHomeBase, isLock, setPower, setMotion,
+  store, subscribe, cameras, otherDevices, isBaby, camState, canSwitchPower, recordsContinuously, isWired, isHomeBase, isLock, setPower, setMotion,
 } from "./state.js";
 import { go } from "./router.js";
 
 export function homePage() {
   const grid = h("div.cam-grid", { role: "list" });
   const count = h("span.page-count");
+  const babyHead = h("h2.section-title", { hidden: true }, "Baby monitors");
+  const babyGrid = h("div.cam-grid", { role: "list" });
   const othersHead = h("h2.section-title", { hidden: true }, "Other devices");
   const others = h("div.dev-grid", { role: "list" });
   const err = h("p.page-error", { hidden: true });
@@ -19,6 +21,8 @@ export function homePage() {
     h("div.page-head", h("h1.page-title", "Cameras"), count),
     err,
     grid,
+    babyHead,
+    babyGrid,
     othersHead,
     others,
   );
@@ -32,7 +36,9 @@ export function homePage() {
       err.hidden = false;
       err.textContent = `Couldn't load devices: ${store.error}`;
     } else err.hidden = true;
-    count.textContent = cams.length ? plural(cams.length, "camera") : "";
+    const security = cams.filter((d) => !isBaby(d));
+    const baby = cams.filter(isBaby);
+    count.textContent = security.length ? plural(security.length, "camera") : "";
     if (!store.loaded) {
       if (!grid.querySelector(".cam-card")) grid.replaceChildren(...Array.from({ length: 4 }, skeletonCard));
       return;
@@ -52,7 +58,9 @@ export function homePage() {
       c.el.remove();
       cards.delete(sn);
     }
-    reorder(grid, cams.map((d) => cards.get(d.sn).el));
+    reorder(grid, security.map((d) => cards.get(d.sn).el));
+    reorder(babyGrid, baby.map((d) => cards.get(d.sn).el));
+    babyHead.hidden = babyGrid.hidden = !baby.length;
     if (!cams.length && !grid.querySelector(".empty")) grid.replaceChildren(h("p.empty", "No cameras on this account."));
 
     const oth = otherDevices();
@@ -81,7 +89,10 @@ export function homePage() {
   });
   render();
 
-  sortable(grid, ".cam-card", (order) => prefs.set("order.cameras", order));
+  // The saved order is the security cameras', then the baby monitors'.
+  const camOrder = () => [grid, babyGrid].flatMap((g) => [...g.querySelectorAll(".cam-card")].map((n) => n.dataset.sn).filter(Boolean));
+  sortable(grid, ".cam-card", () => prefs.set("order.cameras", camOrder()));
+  sortable(babyGrid, ".cam-card", () => prefs.set("order.cameras", camOrder()));
   sortable(others, ".dev-tile", (order) => prefs.set("order.others", order));
 
   return {
@@ -405,7 +416,7 @@ function deviceTile(sn) {
     }
     name.textContent = d.name;
     const p = d.properties ?? {};
-    const kind = lock ? "Smart lock" : base ? "HomeBase" : d.deviceClass;
+    const kind = lock ? "Smart lock" : base ? "HomeBase" : d.deviceClass === "sock" ? "Smart Sock" : d.deviceClass;
     const bits = [kind, d.model];
     if (typeof p.battery === "number") bits.push(`${p.battery}%`);
     if (base && p.hubStatus === false) bits.push("offline");

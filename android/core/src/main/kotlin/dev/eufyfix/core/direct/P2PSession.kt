@@ -137,6 +137,10 @@ internal class P2PSession(
     /** Our DATA datagrams not yet ACKed: seq → (datagram, firstSent, lastSent). */
     private class Unacked(val datagram: ByteArray, val first: Long, var last: Long)
     private val unacked = HashMap<Int, Unacked>()
+    /** Each channel's own-session live start still being retransmitted (its sequence number). */
+    private val liveStarts = HashMap<Int, Int>()
+    /** Set while an own-session live start is being sent: the channel it's for (see [sendLiveStart]). */
+    private val liveStartChannel = ThreadLocal<Int?>()
 
     val frameListeners = CopyOnWriteArrayList<(P2PFrame) -> Unit>()
     /** Raised when a hole in the inbound video sequence was skipped (media consumers resync on a keyframe). */
@@ -901,6 +905,7 @@ internal class P2PSession(
                 val now = System.currentTimeMillis()
                 unacked[s] = Unacked(dg, now, now)
             }
+            liveStartChannel.get()?.let { liveStarts[it] = s }
         }
         sendTo(p, dg)
         return true
@@ -991,7 +996,53 @@ internal class P2PSession(
     }
 
     private var clearCount = 0
-    private fun nextClearCount(): Int { clearCount = clearCount % 255 + 1; return clearCount }
+    /** The `n` of the next command sent in the clear (header bytes `[01, n]`, SDK `nextClearCommandBytes`): from 1, never 0. */
+    @Synchronized fun nextClearCount(): Int { clearCount = clearCount % 255 + 1; return clearCount }
+
+    /** How an own-session live start and stop are sealed (see [ownLiveSeal]). */
+    enum class OwnSeal { LEVEL2, CLEAR, REFUSED, LEVEL1 }
+
+    /**
+     * How an own-session live start and stop are sealed on this session (SDK `startLiveMedia`'s choice): the GCM key
+     * once negotiated; in the clear on cipher 0; the 1350 form on a station that refused level-2; else level 1 (a
+     * camera whose gateway answer is the RSA kind, which gives no GCM key).
+     */
+    fun ownLiveSeal(): OwnSeal = when {
+        level2Key != null -> OwnSeal.LEVEL2
+        gatewayCipherId == 0 -> OwnSeal.CLEAR
+        gatewayRefused -> OwnSeal.REFUSED
+        else -> OwnSeal.LEVEL1
+    }
+
+    /** [body] AES-128-ECB sealed with the level-1 key (zero-padded to whole blocks, SDK `encryptP2PData`). */
+    fun sealLevel1(body: ByteArray): ByteArray = Crypto.aesEcb(true, level1Key, Crypto.zeroPad16(body))
+
+    /** A command whose body is already sealed as it should go (SDK `buildRawCommandPayload`). */
+    fun sendRawCommand(commandType: Int, body: ByteArray, channel: Int, signCode: Int, magic0: Int, magic1: Int, frameType: Int): Boolean =
+        sendData(commandType, P2PWire.rawCommandPayload(body, channel, signCode, magic0, magic1, frameType))
+
+    /**
+     * Send an own-session live start ([send] sends it). A start still being retransmitted for the channel is given up
+     * first, as the SDK does: a late copy of it would restart the stream the newer start (or a stop) is about.
+     */
+    fun sendLiveStart(channel: Int, send: () -> Boolean): Boolean {
+        forgetLiveStart(channel)
+        liveStartChannel.set(channel)
+        try { return send() } finally { liveStartChannel.set(null) }
+    }
+
+    /** Stop retransmitting the channel's live start (before its stop, or a newer start). */
+    fun forgetLiveStart(channel: Int) {
+        synchronized(sendLock) { liveStarts.remove(channel)?.let { unacked.remove(it) } }
+    }
+
+    private val ownLive = java.util.concurrent.atomic.AtomicLong(0)
+    /**
+     * A new own-session live stream takes the session: its number. An older stream's stop would stop the newer one too
+     * (the same camera, channel and session), so a stream sends its stop only while it is still the newest.
+     */
+    fun claimOwnLive(): Long = ownLive.incrementAndGet()
+    fun ownLiveIs(n: Long): Boolean = ownLive.get() == n
 
     // ---- station database (one read at a time per session) ----
 

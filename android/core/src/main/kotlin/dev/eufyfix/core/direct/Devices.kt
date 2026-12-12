@@ -74,6 +74,8 @@ internal object DeviceMapper {
             m.startsWith("T74") || m.startsWith("T85") -> "lock"
             m.startsWith("T8960") -> "keypad"
             m.startsWith("T89") -> "sensor"
+            // The Smart Sock (a baby's sock) and its base: no picture, though the base hangs off nothing and the sock off it.
+            m.startsWith("T8340") || m.startsWith("T8351") -> "sock"
             m.startsWith("T8L") -> "light"
             m.startsWith("T87A") -> "display"
             m.startsWith("T87B") -> "tracker"

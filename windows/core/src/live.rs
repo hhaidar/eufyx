@@ -17,10 +17,13 @@
 //! own SPS.
 //!
 //! A camera that is its own station (no HomeBase: `own_session`) takes the SDK's own-session start instead
-//! (`startLiveMedia` / `startLiveJson`, index.js ~18100–18245): outer 1700 `{commandType: 1000, data: {…, encryptkey}}`
-//! level-2 sealed (frame type 10), where `encryptkey` is our RSA modulus that each keyframe's media key comes wrapped in;
-//! held with a bare 1139 every 3 s once it flows; stopped with the 4-byte channel under 1004. Built from the SDK alone,
-//! untested on hardware (no such camera here).
+//! (`startLiveMedia` / `startLiveJson` / `sendStartLiveOwnSession`, index.js ~18100–18290): outer 1700
+//! `{commandType: 1000, data: {…, encryptkey}}`, where `encryptkey` is our RSA modulus that each keyframe's media key
+//! comes wrapped in. Sealed as the session can ([`OwnSeal`]): level-2 (frame type 10) once a GCM key is negotiated;
+//! level-1 AES-128-ECB (sign code 1, frame type 11) on a camera whose gateway answer is the RSA kind, which gives no
+//! GCM key; in the clear on cipher 0 (a short body, `msg_id` the clear count); and, where level-2 was refused, a 1350
+//! `{cmd: 1003, …}` in the clear. Held with a bare 1139 every 3 s once it flows; stopped with the 4-byte channel
+//! under 1004, sealed the same way. A key that arrives after a start sends the start again with it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -31,7 +34,7 @@ use crate::bytes::now_ms;
 use crate::crypto::{self, EcPair, RsaPair};
 use crate::json as j;
 use crate::media::{self, annexb, audio, video_header as vh, AccessUnit, AccessUnitAssembler, ParamKeeper, VideoFrameDecoder};
-use crate::p2p::{ListenerGuard, P2PFrame, P2PSession};
+use crate::p2p::{ListenerGuard, OwnSeal, P2PFrame, P2PSession};
 use crate::wire::cmd;
 use crate::Log;
 
@@ -77,6 +80,21 @@ pub(crate) fn own_session_start(channel: u8, account_id: &str, encrypt_key: &str
         "timestamp": now_ms, "transaction": now_ms.to_string(), "encryptkey": encrypt_key,
     }}).to_string()
 }
+
+/// The own-session start sent in the clear (cipher 0): this short body only, `msg_id` being the header's clear count.
+pub(crate) fn own_session_start_clear(account_id: &str, encrypt_key: &str, msg_id: u8) -> String {
+    j::json!({"commandType": START_LIVE, "data": {"accountId": account_id, "encryptkey": encrypt_key, "msg_id": msg_id, "streamtype": 1}}).to_string()
+}
+
+/// The own-session start on a camera that refused level-2: eufy's app's 1350 `{cmd: 1003, payload, account_id}`.
+pub(crate) fn own_session_start_refused(account_id: &str, encrypt_key: &str, now_ms: i64) -> String {
+    j::json!({"cmd": cmd::START_REALTIME_MEDIA, "payload": {
+        "ClientOS": "IOS", "key": encrypt_key, "entrytype": 0, "timestamp": now_ms, "msg_id": 2, "streamtype": 2,
+    }, "account_id": account_id}).to_string()
+}
+
+/// SDK `START_LIVE_FRAME_TYPE_L1`: the frame type of a start not sealed with the GCM key.
+const OWN_START_FRAME_TYPE_L1: u8 = 11;
 
 /// Both lenses stacked (wide over PTZ): a frame clearly taller than wide.
 pub(crate) fn stacked(w: i32, h: i32) -> bool { w > 0 && h as f32 > w as f32 * 0.9 }
@@ -126,6 +144,8 @@ struct State {
     decoder: VideoFrameDecoder,
     rsa: Option<Arc<RsaPair>>,
     start_rsa: bool,
+    /// How the last own-session start was sealed.
+    own_seal: Option<OwnSeal>,
     rsa_generating: bool,
     key_answered: bool,
     opened_by: Opened,
@@ -137,6 +157,10 @@ struct State {
     last_media_at: Instant,
     flowing: bool,
     last_start_at: Instant,
+    /// The last 1139 (own-session streams).
+    last_keepalive_at: Instant,
+    /// The last unit passed on to be decoded.
+    last_unit_at: Instant,
     awaiting_since: Instant,
     first_frame_ms: Option<u128>,
     first_piece_ms: Option<u128>,
@@ -163,6 +187,8 @@ pub(crate) struct LiveStream {
     lens: Option<Lens>,
     /// The camera is its own station (no HomeBase): the own-session start, keepalive and stop.
     own_session: bool,
+    /// This stream's number on its own session ([`P2PSession::claim_own_live`]); 0 on a HomeBase camera.
+    own_live: u64,
     log: Log,
     on_stopped: Box<dyn Fn() + Send + Sync>,
     ecc_public_hex: String,
@@ -182,15 +208,15 @@ impl LiveStream {
         let ecc_public_hex = crate::bytes::hex(&ecc.public_uncompressed()[1..65]);
         let now = Instant::now();
         let ls = Arc::new(LiveStream {
-            session: session.clone(), channel, sink, audio: AtomicBool::new(audio), lens, own_session, log, on_stopped, ecc_public_hex,
+            session: session.clone(), channel, sink, audio: AtomicBool::new(audio), lens, own_session, own_live: if own_session { session.claim_own_live() } else { 0 }, log, on_stopped, ecc_public_hex,
             stopped: AtomicBool::new(false), started: now, rt: rt.clone(),
             st: Mutex::new(State {
                 decoder: VideoFrameDecoder::new(ecc.secret),
-                rsa: None, start_rsa: false, rsa_generating: false, key_answered: false, opened_by: Opened::Plain,
+                rsa: None, own_seal: None, start_rsa: false, rsa_generating: false, key_answered: false, opened_by: Opened::Plain,
                 // Live pieces seen on a HomeBase 3 are whole units up to ~330 KB; accept both known split sizes.
                 assembler: AccessUnitAssembler::new(&[media::HB2_CHUNK, media::HB3_CHUNK]),
                 awaiting_keyframe: false, params: ParamKeeper::default(), width: 0, height: 0,
-                last_media_at: now, flowing: false, last_start_at: now, awaiting_since: now, first_frame_ms: None, first_piece_ms: None,
+                last_media_at: now, flowing: false, last_start_at: now, last_keepalive_at: now, last_unit_at: now, awaiting_since: now, first_frame_ms: None, first_piece_ms: None,
                 video_units: 0, audio_frames: 0, clock_base: None, last_video_ts: 0, max_piece: 0, guards: Vec::new(),
                 sps_size: None, want_6202: false, shape_gate: None,
             }),
@@ -239,7 +265,38 @@ impl LiveStream {
         let mut keepalive = false;
         {
             let mut st = self.st.lock().unwrap();
-            if !st.flowing {
+            if self.own_session {
+                // An own-session stream is held the SDK's way (`LiveStream` / `startLiveMedia`): the 1139 every 3 s
+                // from the start, and a real start again only when nothing at all has come since the last one for 4 s
+                // (8 s once media has flowed). Each start a camera takes restarts its datagram numbering, and the
+                // restarted datagrams would be dropped as stale: re-starting a stream that is only slow or paused for a
+                // moment is what makes it trickle. Only the newest stream on the session sends anything. Media
+                // without a picture for 4 s (a loss, then a long wait for the next keyframe) also starts it again.
+                if self.session.own_live_is(self.own_live) {
+                    let quiet = now.duration_since(st.last_media_at.max(st.last_start_at));
+                    let wait = Duration::from_secs(if st.first_piece_ms.is_some() { 8 } else { 4 });
+                    if st.own_seal.is_some_and(|k| k != self.session.own_live_seal()) {
+                        // A key that arrived after the start: start again with it.
+                        start = true;
+                    } else if quiet >= wait {
+                        (self.log)(&format!("[live ch{}] nothing for {} ms: starting again", self.channel, quiet.as_millis()));
+                        start = true;
+                    } else if st.first_frame_ms.is_some() && now.duration_since(st.last_unit_at.max(st.last_start_at)) >= Duration::from_secs(4) {
+                        // Media comes but no picture: lost datagrams left it waiting for a keyframe, which these cameras
+                        // send far apart. A start makes the camera send one at once.
+                        (self.log)(&format!("[live ch{}] no picture for {} ms: starting again for a keyframe", self.channel, now.duration_since(st.last_unit_at).as_millis()));
+                        start = true;
+                    } else if now.duration_since(st.last_keepalive_at) >= Duration::from_secs(3) {
+                        st.last_keepalive_at = now;
+                        keepalive = true;
+                    }
+                }
+                if st.flowing && now.duration_since(st.last_media_at) > Duration::from_secs(6) {
+                    st.flowing = false;
+                    st.awaiting_since = now;
+                }
+                if !st.flowing && now.duration_since(st.awaiting_since) > Duration::from_secs(25) { end = Some("the camera sent no video".to_string()); }
+            } else if !st.flowing {
                 if now.duration_since(st.last_start_at) >= Duration::from_secs(3) { start = true; }
                 if now.duration_since(st.awaiting_since) > Duration::from_secs(25) { end = Some("the camera sent no video".to_string()); }
             } else if now.duration_since(st.last_media_at) > Duration::from_secs(6) {
@@ -247,10 +304,6 @@ impl LiveStream {
                 st.flowing = false;
                 st.awaiting_since = now;
                 start = true;
-            } else if self.own_session && now.duration_since(st.last_start_at) >= Duration::from_secs(3) {
-                // An own-session stream needs its keepalive (the SDK measured one go quiet at 13.6 s without it).
-                st.last_start_at = now;
-                keepalive = true;
             }
         }
         if keepalive { self.session.send_command(STREAM_KEEPALIVE, self.channel); }
@@ -277,10 +330,21 @@ impl LiveStream {
             ko
         };
         if self.own_session {
-            let body = own_session_start(self.channel, &self.session.admin_user_id, &key, now_ms());
-            if !self.session.send_raw_level2(body.as_bytes(), self.channel, cmd::CONTROL_PAYLOAD, 8, OWN_START_FRAME_TYPE) {
-                (self.log)(&format!("[live ch{}] own-session start not sent (no level-2 key)", self.channel));
-            }
+            let s = &self.session;
+            let (ch, account) = (self.channel, s.admin_user_id.as_str());
+            let seal = s.own_live_seal();
+            let sent = s.send_live_start(ch, || match seal {
+                OwnSeal::Level2 => s.send_raw_level2(own_session_start(ch, account, &key, now_ms()).as_bytes(), ch, cmd::CONTROL_PAYLOAD, 8, OWN_START_FRAME_TYPE),
+                OwnSeal::Clear => {
+                    let n = s.next_clear_count();
+                    s.send_raw_command(cmd::CONTROL_PAYLOAD, own_session_start_clear(account, &key, n).as_bytes(), ch, 0, [1, n], 0)
+                }
+                OwnSeal::Refused => s.send_raw_command(cmd::SET_PAYLOAD, own_session_start_refused(account, &key, now_ms()).as_bytes(), ch, 0, [1, 0], OWN_START_FRAME_TYPE_L1),
+                OwnSeal::Level1 => s.send_raw_command(cmd::CONTROL_PAYLOAD, &s.seal_level1(own_session_start(ch, account, &key, now_ms()).as_bytes()), ch, 1, [1, 0], OWN_START_FRAME_TYPE_L1),
+            });
+            let first = self.st.lock().unwrap().own_seal.replace(seal) != Some(seal);
+            if !sent { (self.log)(&format!("[live ch{ch}] own-session start not sent ({seal:?})")); }
+            else if first { (self.log)(&format!("[live ch{ch}] own-session start ({seal:?})")); }
             return;
         }
         let payload = start_payload(os, &self.session.admin_user_id, &key, self.lens);
@@ -368,6 +432,7 @@ impl LiveStream {
         let codec = st.params.codec();
         let (w, h) = st.sps_size.filter(|&(w, h)| w > 0 && h > 0).unwrap_or((u.width, u.height));
         st.flowing = true;
+        st.last_unit_at = Instant::now();
         if st.want_6202 {
             // "Both": the start has been answered; switch this stream to both lenses.
             st.want_6202 = false;
@@ -472,8 +537,20 @@ impl LiveStream {
             (st.video_units, st.audio_frames, st.first_frame_ms)
         };
         if self.session.is_connected() {
-            if self.own_session { self.session.send_raw_level2(&(self.channel as u32).to_le_bytes(), self.channel, cmd::STOP_REALTIME_MEDIA as u16, 8, 0); }
-            else { self.session.send_media_payload_level2(cmd::STOP_REALTIME_MEDIA, self.channel, j::json!({})); }
+            // (Not when a newer stream has the session: the stop would end that one.)
+            if self.own_session && self.session.own_live_is(self.own_live) {
+                let (s, ch) = (&self.session, self.channel);
+                s.forget_live_start(ch);
+                let body = (ch as u32).to_le_bytes();
+                let stop = cmd::STOP_REALTIME_MEDIA as u16;
+                match s.own_live_seal() {
+                    OwnSeal::Level2 => { s.send_raw_level2(&body, ch, stop, 8, 0); }
+                    OwnSeal::Clear => { let n = s.next_clear_count(); s.send_raw_command(stop, &body, ch, 0, [1, n], 0); }
+                    OwnSeal::Refused => { s.send_raw_command(stop, &body, ch, 0, [1, 0], 0); }
+                    OwnSeal::Level1 => { s.send_command(stop, ch); }
+                }
+            }
+            else if !self.own_session { self.session.send_media_payload_level2(cmd::STOP_REALTIME_MEDIA, self.channel, j::json!({})); }
         }
         (self.log)(&format!("[live ch{}] stopped: {units} video, {audio} audio, first frame {:?} ms{}", self.channel, first, error.as_ref().map(|e| format!(", error: {e}")).unwrap_or_default()));
         if notify { self.sink.on_end(error); }
@@ -495,6 +572,14 @@ mod tests {
         assert_eq!(b, concat!(r#"{"commandType":1000,"data":{"cmd":1000,"account_id":"acct","accountId":"acct","mValueStrSub":"acct","#,
             r#""mChannel":0,"mValue3":0,"mValue5":0,"msg_id":1,"camera_type":0,"entrytype":0,"extValue":1000,"ivalue":1,"restore":0,"#,
             r#""streamtype":2,"video_type":12,"timestamp":1700000000123,"transaction":"1700000000123","encryptkey":"C0FFEE"}}"#));
+    }
+
+    #[test]
+    fn own_session_start_other_seals() {
+        // SDK startLiveJson with clearMsgId, and sendStartLiveOwnSession's refused-level-2 body, in their order.
+        assert_eq!(own_session_start_clear("acct", "C0FFEE", 3), r#"{"commandType":1000,"data":{"accountId":"acct","encryptkey":"C0FFEE","msg_id":3,"streamtype":1}}"#);
+        assert_eq!(own_session_start_refused("acct", "C0FFEE", 1_700_000_000_123),
+            r#"{"cmd":1003,"payload":{"ClientOS":"IOS","key":"C0FFEE","entrytype":0,"timestamp":1700000000123,"msg_id":2,"streamtype":2},"account_id":"acct"}"#);
     }
 
     #[test]

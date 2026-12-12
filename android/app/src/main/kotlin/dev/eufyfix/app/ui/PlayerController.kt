@@ -416,7 +416,9 @@ class PlayerController(val model: AppModel, val sn: String, private val scope: C
      * Live video stopped arriving while the stream still counts as up: after a Wi-Fi roam between mesh nodes the
      * HomeBase goes quiet on the existing sessions (re-asserting the stream on them didn't help; a fresh one
      * shows a picture at once). After 2.5 s without video, drop the station's sessions and hand over to a new
-     * stream; the frozen picture stays until it has one.
+     * stream; the frozen picture stays until it has one. A camera that is its own station is given 10 s and keeps
+     * its session: it refuses a second one while it holds the first, its stream asks again by itself after 6 s
+     * without media, and it pauses longer than a HomeBase does.
      */
     private fun watchStalls() {
         stallJob?.cancel()
@@ -431,11 +433,12 @@ class PlayerController(val model: AppModel, val sn: String, private val scope: C
                 if (last == 0L) continue
                 val quietMs = (System.nanoTime() - last) / 1_000_000
                 val now = System.currentTimeMillis()
-                if (quietMs < 2_500 || now - lastRecoveryMs < 8_000) continue
+                val own = device?.ownStation == true
+                if (quietMs < (if (own) 10_000 else 2_500) || now - lastRecoveryMs < 8_000) continue
                 lastRecoveryMs = now
                 recoveries++
-                android.util.Log.d("eufy-app", "live: no video for $quietMs ms; moving to a fresh session")
-                runCatching { model.backend.linkStalled(sn) }
+                android.util.Log.d("eufy-app", "live: no video for $quietMs ms; moving to a fresh ${if (own) "stream" else "session"}")
+                if (!own) runCatching { model.backend.linkStalled(sn) }
                 liveHandover()
                 // Taking a while (the HomeBase or Wi-Fi still settling): say so over the frozen picture.
                 kotlinx.coroutines.delay(2_500)

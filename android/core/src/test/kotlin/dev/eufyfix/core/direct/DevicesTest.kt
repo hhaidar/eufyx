@@ -49,6 +49,9 @@ class DevicesTest {
         assertEquals(DeviceKind.OTHER, info("""{"device_sn":"T8900P0000000001","device_model":"T8900","parent_sn":"T8030P0000000001"}""").device.kind)
         assertEquals(DeviceKind.CAMERA, info("""{"device_sn":"X1P0000000001","device_model":"X1","parent_sn":"T8030P0000000001"}""").device.kind)
         assertEquals(DeviceKind.OTHER, info("""{"device_sn":"X1P0000000002","device_model":"X1"}""").device.kind)
+        // The Smart Sock and its base aren't cameras.
+        assertEquals(DeviceKind.OTHER, info("""{"device_sn":"T8351P0000000001","device_model":"T8351"}""").device.kind)
+        assertEquals(DeviceKind.OTHER, info("""{"device_sn":"T8340P0000000001","device_model":"T8340","parent_sn":"T8351P0000000001"}""").device.kind)
     }
 
     @Test fun modelFamilies() {
@@ -93,5 +96,14 @@ class DevicesTest {
             LiveStream.ownSessionStart(0, "acct", "C0FFEE", 1_700_000_000_123),
         )
         assertEquals(listOf<Byte>(6, 0, 0, 0), LiveStream.ownSessionStop(6).toList())
+        // SDK startLiveJson with clearMsgId, and sendStartLiveOwnSession's refused-level-2 body, in their order.
+        assertEquals(
+            """{"commandType":1000,"data":{"accountId":"acct","encryptkey":"C0FFEE","msg_id":3,"streamtype":1}}""",
+            LiveStream.ownSessionStartClear("acct", "C0FFEE", 3),
+        )
+        assertEquals(
+            """{"cmd":1003,"payload":{"ClientOS":"IOS","key":"C0FFEE","entrytype":0,"timestamp":1700000000123,"msg_id":2,"streamtype":2},"account_id":"acct"}""",
+            LiveStream.ownSessionStartRefused("acct", "C0FFEE", 1_700_000_000_123),
+        )
     }
 }

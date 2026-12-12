@@ -456,7 +456,8 @@ impl PlayerScreen {
         // PTZ: one button that opens the pad, the PTZ lens's zoom above it.
         if live && self.ctl.has_ptz() {
             let lift = if below { full.bottom() - video_rect.bottom() } else if side { 0.0 } else { strip_h };
-            let right = vo.picture.right().min(main.right()) - 10.0;
+            // At the right edge (not the picture's, which a pillarboxed picture leaves mid-window).
+            let right = main.right() - 10.0;
             let bottom = main.bottom() - lift - 4.0;
             self.ptz_controls(ui, m, &st, Pos2::new(right, bottom), main);
         }

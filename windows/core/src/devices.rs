@@ -67,6 +67,8 @@ pub(crate) fn codec_from_model(model: &str) -> Option<&'static str> {
     else if m.starts_with("T74") || m.starts_with("T85") { "lock" }
     else if m.starts_with("T8960") { "keypad" }
     else if m.starts_with("T89") { "sensor" }
+    // The Smart Sock (a baby's sock) and its base: no picture, though the base hangs off nothing and the sock off it.
+    else if m.starts_with("T8340") || m.starts_with("T8351") { "sock" }
     else if m.starts_with("T8L") { "light" }
     else if m.starts_with("T87A") { "display" }
     else if m.starts_with("T87B") { "tracker" }
@@ -227,6 +229,11 @@ mod tests {
         assert_eq!(info(j::json!({"device_sn": "T8900P0000000001", "device_model": "T8900", "parent_sn": "T8030P0000000001"}), &[]).device.kind, DeviceKind::Other);
         assert_eq!(info(j::json!({"device_sn": "X1P0000000001", "device_model": "X1", "parent_sn": "T8030P0000000001"}), &[]).device.kind, DeviceKind::Camera);
         assert_eq!(info(j::json!({"device_sn": "X1P0000000002", "device_model": "X1"}), &[]).device.kind, DeviceKind::Other);
+        // The Smart Sock and its base aren't cameras.
+        let base = info(j::json!({"device_sn": "T8351P0000000001", "device_model": "T8351"}), &[]);
+        assert_eq!(base.device.kind, DeviceKind::Other);
+        assert!(!base.device.capabilities.contains("video"));
+        assert_eq!(info(j::json!({"device_sn": "T8340P0000000001", "device_model": "T8340", "parent_sn": "T8351P0000000001"}), &[]).device.kind, DeviceKind::Other);
     }
 
     #[test]

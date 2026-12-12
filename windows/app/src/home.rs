@@ -91,6 +91,8 @@ pub fn show(ui: &mut Ui, m: &mut Model, updates: &mut crate::updates::Updater) -
     }
 
     let cams = sorted_cameras(m);
+    // Security cameras first, then eufy Baby's monitors under their own heading.
+    let (security, baby): (Vec<usize>, Vec<usize>) = cams.iter().partition(|&&i| !m.home.cameras[i].baby());
     let others = sort_others(&m.home.others, &m.settings.other_order());
     let drag_id = Id::unique("home-drag");
     let mut drag: Drag = ui.data(|d| d.get_temp(drag_id)).unwrap_or_default();
@@ -107,8 +109,8 @@ pub fn show(ui: &mut Ui, m: &mut Model, updates: &mut crate::updates::Updater) -
         // "Cameras", and how many.
         let (hr, _) = ui.allocate_exact_size(Vec2::new(full, 30.0), Sense::hover());
         text(ui, Pos2::new(hr.left() + pad, hr.center().y), Align2::LEFT_CENTER, "Cameras", bold(22.0), TEXT);
-        if !m.home.cameras.is_empty() {
-            text(ui, Pos2::new(hr.right() - pad, hr.center().y + 3.0), Align2::RIGHT_CENTER, crate::util::plural(m.home.cameras.len(), "camera"), font(13.0), MUTED);
+        if !security.is_empty() {
+            text(ui, Pos2::new(hr.right() - pad, hr.center().y + 3.0), Align2::RIGHT_CENTER, crate::util::plural(security.len(), "camera"), font(13.0), MUTED);
         }
         ui.add_space(gap);
         if let Some(err) = m.home.error.clone() {
@@ -134,36 +136,49 @@ pub fn show(ui: &mut Ui, m: &mut Model, updates: &mut crate::updates::Updater) -
             }
         }
 
-        let rects = grid(ui, cams.len(), ch);
-        // Drag to reorder: the card under the pointer takes the dragged card's place.
-        let pointer = ui.ctx().pointer_latest_pos();
-        for (&i, r) in cams.iter().zip(rects.iter()) {
-            let Some(d) = m.home.cameras.get(i) else { continue };
-            let dragging = drag.key.as_deref() == Some(d.sn.as_str());
-            let resp = ui.interact(*r, Id::unique(("card-drag", &d.sn)), Sense::drag());
-            if resp.drag_started() {
-                drag.key = Some(d.sn.clone());
+        let mut sections = Vec::new();
+        for (n, section) in [&security, &baby].into_iter().enumerate() {
+            if n == 1 {
+                if section.is_empty() { continue; }
+                ui.add_space(gap + 8.0);
+                let (r, _) = ui.allocate_exact_size(Vec2::new(full, 22.0), Sense::hover());
+                text(ui, Pos2::new(r.left() + pad, r.center().y), Align2::LEFT_CENTER, "Baby monitors", bold(15.0), TEXT);
+                ui.add_space(gap);
             }
-            if ui.is_rect_visible(*r) {
-                // A copy of only the cards on screen: the card's controls can change the model.
-                let d = d.clone();
-                if let Some(a) = camera_card(ui, m, &d, *r, dragging) {
-                    action = Some(a);
+            let rects = grid(ui, section.len(), ch);
+            for (&i, r) in section.iter().zip(rects.iter()) {
+                let Some(d) = m.home.cameras.get(i) else { continue };
+                let dragging = drag.key.as_deref() == Some(d.sn.as_str());
+                let resp = ui.interact(*r, Id::unique(("card-drag", &d.sn)), Sense::drag());
+                if resp.drag_started() {
+                    drag.key = Some(d.sn.clone());
+                }
+                if ui.is_rect_visible(*r) {
+                    // A copy of only the cards on screen: the card's controls can change the model.
+                    let d = d.clone();
+                    if let Some(a) = camera_card(ui, m, &d, *r, dragging) {
+                        action = Some(a);
+                    }
                 }
             }
+            sections.push((section, rects));
         }
+        // Drag to reorder (within a section): the card under the pointer takes the dragged card's place. The saved
+        // order is the security cameras', then the baby monitors'.
+        let pointer = ui.ctx().pointer_latest_pos();
         if let (Some(key), Some(p)) = (drag.key.clone(), pointer) {
             let cs = &m.home.cameras;
             let sn = |i: usize| cs.get(i).map_or("", |d| d.sn.as_str());
-            if cams.iter().any(|&i| sn(i) == key) {
-                if let Some(over) = cams.iter().zip(rects.iter()).find(|(&i, r)| sn(i) != key && r.contains(p)).map(|(&i, _)| sn(i).to_string()) {
-                    let mut order: Vec<String> = cams.iter().map(|&i| sn(i).to_string()).collect();
-                    let i = order.iter().position(|s| *s == key).unwrap();
-                    let j = order.iter().position(|s| *s == over).unwrap();
-                    let k = order.remove(i);
-                    order.insert(j, k);
-                    m.settings.set_camera_order(&order);
-                }
+            let over = sections.iter()
+                .filter(|(sec, _)| sec.iter().any(|&i| sn(i) == key))
+                .find_map(|(sec, rects)| sec.iter().zip(rects.iter()).find(|(&i, r)| sn(i) != key && r.contains(p)).map(|(&i, _)| sn(i).to_string()));
+            if let Some(over) = over {
+                let mut order: Vec<String> = security.iter().chain(baby.iter()).map(|&i| sn(i).to_string()).collect();
+                let i = order.iter().position(|s| *s == key).unwrap();
+                let j = order.iter().position(|s| *s == over).unwrap();
+                let k = order.remove(i);
+                order.insert(j, k);
+                m.settings.set_camera_order(&order);
             }
         }
 
@@ -466,6 +481,8 @@ fn device_tile(ui: &Ui, d: &Device, r: Rect, dragging: bool) -> bool {
     let kind = match d.kind {
         DeviceKind::Lock => match d.lock_state() { Some(true) => "Locked".to_string(), Some(false) => "Unlocked".to_string(), None => "Smart lock".to_string() },
         DeviceKind::HomeBase => "HomeBase".to_string(),
+        _ if d.model.starts_with("T8340") => "Smart Sock".to_string(),
+        _ if d.model.starts_with("T8351") => "Sock base".to_string(),
         k => format!("{k:?}").to_lowercase(),
     };
     let mut parts = vec![kind];

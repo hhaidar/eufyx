@@ -150,9 +150,21 @@ Kotlin file it ports. Where they differ (push), it's said below.
   `{commandType:1000, data:{cmd:1000, account_id, accountId, mValueStrSub, mChannel, mValue3:0, mValue5:0, msg_id:1,
   camera_type:0, entrytype:0, extValue:1000, ivalue:1, restore:0, streamtype:2, video_type:12, timestamp,
   transaction, encryptkey: our RSA modulus}}`, level-2, signCode 8, frame type 10; each keyframe's media key comes
-  RSA-wrapped. A bare 1139 every 3 s while it flows; stop: the channel as a 4-byte LE body under 1004, level-2. The
-  level-1, in-the-clear and refused-level-2 variants are not ported (the session needs a level-2 key). **untested**
-  (no standalone camera here).
+  RSA-wrapped. Sealed as the session allows (`sendStartLiveOwnSession`, `startLiveMedia`'s choice in that order):
+  level-2 (sign code 8, frame type 10) once a GCM key is negotiated; in the clear on cipher 0 (`{commandType:1000,
+  data:{accountId, encryptkey, msg_id: n, streamtype:1}}`, header `[01, n]`, frame type 0); where level-2 was
+  refused, outer 1350 `{cmd:1003, payload:{ClientOS:"IOS", key, entrytype:0, timestamp, msg_id:2, streamtype:2},
+  account_id}` in the clear, frame type 11; else level-1 (the body AES-128-ECB with the level-1 key, sign code 1,
+  `[01 00]`, frame type 11). A camera whose CMD_GATEWAYINFO is the RSA kind (version ≠ 8) gets no GCM key, only the
+  ECB key for 1350s, so its live goes level-1: **verified** on a T8354 (2026-12-12), first picture in ~0.6 s, ~14 fps
+  for minutes. Held as the SDK's `LiveStream` holds it: a bare 1139 every 3 s from the start, and a new start only
+  after 4 s with nothing (8 s once media flowed): each start the camera takes restarts its datagram numbering, and a
+  start every 3 s made the stream trickle. Media without a picture for 4 s (datagrams lost, then a long wait for the
+  next keyframe, which these cameras send far apart) also sends a start: the camera answers it with a keyframe at once
+  (ours, not the SDK's). Only the newest stream on the session sends starts, keepalives or the stop
+  (an older one's 1004 ended the newer stream), and a start still being retransmitted is dropped before a newer start
+  or the stop. Stop: the channel as a 4-byte LE body under 1004, sealed the same way (level-1: a bare 1004). The
+  camera takes one viewer: a session dropped without a stop holds it for ~60 s.
 - **S4 lens** (research/probes-2.md §1): the S4 remembers the last lens a start asked for, so every S4 start says
   (`EufyBackend.live(…, lens)`, `LiveStream.lensFields`): wide `camera_type:0, stitch_mode:1, chn_list:[{sensor:0,
   cameraType:0}]`; PTZ `camera_type:1, stitch_mode:1, chn_list:[{sensor:1,cameraType:1}]`; PiP wide main
@@ -335,8 +347,8 @@ Kotlin file it ports. Where they differ (push), it's said below.
 
 ## Not ported / known gaps
 
-- Standalone (non-HomeBase) cameras: listed, reached over their own P2P id, live with the own-session start above;
-  events, 24/7 and settings use the HomeBase paths and may not answer. **untested** (none here).
+- Standalone (non-HomeBase) cameras: listed, reached over their own P2P id, live with the own-session start above
+  (verified on a T8354, level-1); events, 24/7 and settings use the HomeBase paths and may not answer (untested).
 - Event favourites (above): built, but the HomeBase doesn't take the command.
 - Talkback, eufy's MQTT, battery live "budget" handling, RTSP, activity zones (research/activity-zones.md), other
   settings.

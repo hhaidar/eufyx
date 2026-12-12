@@ -18,10 +18,14 @@ import java.util.concurrent.TimeUnit
  * silence. Stop: 1350/1004. Frames are delivered on the session's receive thread.
  *
  * A camera that is its own station (no HomeBase: [ownSession]) takes the SDK's own-session start instead
- * (`startLiveMedia` / `startLiveJson`, index.js ~18100–18245): outer 1700 `{commandType: 1000, data: {…, encryptkey}}`
- * level-2 sealed (frame type 10), where `encryptkey` is our RSA modulus that each keyframe's media key comes wrapped
- * in; held with a bare 1139 every 3 s once it flows; stopped with the 4-byte channel under 1004. Built from the SDK
- * alone, untested on hardware (no such camera here).
+ * (`startLiveMedia` / `startLiveJson` / `sendStartLiveOwnSession`, index.js ~18100–18290): outer 1700
+ * `{commandType: 1000, data: {…, encryptkey}}`, where `encryptkey` is our RSA modulus that each keyframe's media key
+ * comes wrapped in. Sealed as the session can ([P2PSession.ownLiveSeal]): level-2 (frame type 10) once a GCM key is
+ * negotiated; level-1 AES-128-ECB (sign code 1, frame type 11) on a camera whose gateway answer is the RSA kind (a
+ * T8354 here: live works this way); in the clear on cipher 0 (a short body, `msg_id` the clear count); and, where
+ * level-2 was refused, a 1350 `{cmd: 1003, …}` in the clear. Held with a bare 1139 every 3 s once it flows; stopped
+ * with the 4-byte channel under 1004, sealed the same way, and only by the newest stream on the session (an older
+ * one's stop would end the newer). A key that arrives after a start sends the start again with it.
  *
  * Dual-lens S4 (`lens` non-null; research/probes-2.md §1): the camera remembers the last lens a start asked for and
  * gives it to starts that don't say, so every start says. One lens or picture-in-picture are start fields
@@ -106,6 +110,22 @@ internal class LiveStream(
             ),
         ))
 
+        /** The own-session start sent in the clear (cipher 0): this short body only, `msg_id` the header's clear count. */
+        fun ownSessionStartClear(accountId: String, encryptKey: String, msgId: Int): String = jsonString(linkedMapOf(
+            "commandType" to Cmd.START_LIVE,
+            "data" to linkedMapOf("accountId" to accountId, "encryptkey" to encryptKey, "msg_id" to msgId, "streamtype" to 1),
+        ))
+
+        /** The own-session start on a camera that refused level-2: eufy's app's 1350 `{cmd: 1003, payload, account_id}`. */
+        fun ownSessionStartRefused(accountId: String, encryptKey: String, nowMs: Long): String = jsonString(linkedMapOf(
+            "cmd" to Cmd.START_REALTIME_MEDIA,
+            "payload" to linkedMapOf("ClientOS" to "IOS", "key" to encryptKey, "entrytype" to 0, "timestamp" to nowMs, "msg_id" to 2, "streamtype" to 2),
+            "account_id" to accountId,
+        ))
+
+        /** SDK `START_LIVE_FRAME_TYPE_L1`: the frame type of a start not sealed with the GCM key. */
+        const val OWN_START_FRAME_TYPE_L1 = 11
+
         /** The own-session stop body: the channel as a little-endian uint32. */
         fun ownSessionStop(channel: Int): ByteArray = byteArrayOf(channel.toByte(), (channel shr 8).toByte(), (channel shr 16).toByte(), (channel shr 24).toByte())
     }
@@ -141,6 +161,10 @@ internal class LiveStream(
     private var rsa: Crypto.RsaPair? = null
     // An own-session camera wraps its media keys in the RSA modulus of the start (it is never offered a P-256 key).
     private var startKey = if (ownSession) "rsa" else "ecc"
+    /** How the last own-session start was sealed. */
+    @Volatile private var ownSeal: P2PSession.OwnSeal? = null
+    /** This stream's number on its own session ([P2PSession.claimOwnLive]); 0 on a HomeBase camera. */
+    private val ownLive = if (ownSession) session.claimOwnLive() else 0L
     private var keyAnswered = false
     private var unitOpenedBy = "plain"
     // Live pieces seen on a HomeBase 3 are whole units up to ~330 KB; accept both known split sizes to be safe.
@@ -186,13 +210,48 @@ internal class LiveStream(
     }
 
     private var lastStartAt = 0L
+    /** The last 1139 (own-session streams). */
+    private var lastKeepaliveAt = 0L
+    /** The last unit passed on to be decoded. */
+    @Volatile private var lastUnitAt = 0L
     /** Since when we've been waiting for media: the start, or the last re-assert after a stall. */
     private var awaitingSince = startedAt
 
     private fun tick() {
         if (stopped) return
         val now = System.currentTimeMillis()
-        if (!flowing) {
+        if (ownSession) {
+            // An own-session stream is held the SDK's way (`LiveStream` / `startLiveMedia`): the 1139 every 3 s from the
+            // start, and a real start again only when nothing at all has come since the last one for 4 s (8 s once
+            // media has flowed). Each start a camera takes restarts its datagram numbering, and the restarted datagrams
+            // would be dropped as stale: re-starting a stream that is only slow or paused for a moment is what makes it
+            // trickle. Only the newest stream on the session sends anything. Media without a picture for 4 s (a loss,
+            // then a long wait for the next keyframe) also starts it again.
+            if (session.ownLiveIs(ownLive)) {
+                val quiet = now - maxOf(lastMediaAt, lastStartAt)
+                val wait = if (lastMediaAt > 0) 8_000 else 4_000
+                if (ownSeal != null && ownSeal != session.ownLiveSeal()) {
+                    // A key that arrived after the start: start again with it.
+                    sendStart()
+                } else if (quiet >= wait) {
+                    log("[live ch$channel] nothing for $quiet ms: starting again")
+                    sendStart()
+                } else if (firstFrameMs != null && now - maxOf(lastUnitAt, lastStartAt) >= 4_000) {
+                    // Media comes but no picture: lost datagrams left it waiting for a keyframe, which these cameras
+                    // send far apart. A start makes the camera send one at once.
+                    log("[live ch$channel] no picture for ${now - lastUnitAt} ms: starting again for a keyframe")
+                    sendStart()
+                } else if (now - lastKeepaliveAt >= 3000) {
+                    lastKeepaliveAt = now
+                    session.sendCommand(Cmd.STREAM_KEEPALIVE, channel)
+                }
+            }
+            if (flowing && now - lastMediaAt > 6000) {
+                flowing = false
+                awaitingSince = now
+            }
+            if (!flowing && now - awaitingSince > 25_000) finish(IllegalStateException("the camera sent no video"))
+        } else if (!flowing) {
             if (now - lastStartAt >= 3000) sendStart()
             if (now - awaitingSince > 25_000) finish(IllegalStateException("the camera sent no video"))
         } else if (now - lastMediaAt > 6000) {
@@ -200,10 +259,6 @@ internal class LiveStream(
             flowing = false
             awaitingSince = now
             sendStart()
-        } else if (ownSession && now - lastStartAt >= 3000) {
-            // An own-session stream needs its keepalive (the SDK measured one go quiet at 13.6 s without it).
-            lastStartAt = now
-            session.sendCommand(Cmd.STREAM_KEEPALIVE, channel)
         }
         if (!session.isConnected) finish(IllegalStateException("P2P session lost"))
     }
@@ -219,10 +274,22 @@ internal class LiveStream(
             key = r.modulusHex; clientOs = "Android"
         }
         if (ownSession && recordPath == null) {
-            val body = ownSessionStart(channel, session.adminUserId, key, System.currentTimeMillis())
-            if (!session.sendRawLevel2(body.toByteArray(), channel, Cmd.CONTROL_PAYLOAD, signCode = 8, streamId = OWN_START_FRAME_TYPE)) {
-                log("[live ch$channel] own-session start not sent (no level-2 key)")
-            }
+            val account = session.adminUserId
+            val now = System.currentTimeMillis()
+            val seal = session.ownLiveSeal()
+            val sent = session.sendLiveStart(channel) { when (seal) {
+                P2PSession.OwnSeal.LEVEL2 -> session.sendRawLevel2(ownSessionStart(channel, account, key, now).toByteArray(), channel, Cmd.CONTROL_PAYLOAD, signCode = 8, streamId = OWN_START_FRAME_TYPE)
+                P2PSession.OwnSeal.CLEAR -> {
+                    val n = session.nextClearCount()
+                    session.sendRawCommand(Cmd.CONTROL_PAYLOAD, ownSessionStartClear(account, key, n).toByteArray(), channel, 0, 1, n, 0)
+                }
+                P2PSession.OwnSeal.REFUSED -> session.sendRawCommand(Cmd.SET_PAYLOAD, ownSessionStartRefused(account, key, now).toByteArray(), channel, 0, 1, 0, OWN_START_FRAME_TYPE_L1)
+                P2PSession.OwnSeal.LEVEL1 -> session.sendRawCommand(Cmd.CONTROL_PAYLOAD, session.sealLevel1(ownSessionStart(channel, account, key, now).toByteArray()), channel, 1, 1, 0, OWN_START_FRAME_TYPE_L1)
+            } }
+            val first = ownSeal != seal
+            ownSeal = seal
+            if (!sent) log("[live ch$channel] own-session start not sent ($seal)")
+            else if (first) log("[live ch$channel] own-session start ($seal)")
             return
         }
         if (recordPath != null) {
@@ -361,6 +428,7 @@ internal class LiveStream(
         var h = spsSize?.second ?: u.height
         if (w <= 0 || h <= 0) { w = u.width; h = u.height }
         flowing = true
+        lastUnitAt = System.currentTimeMillis()
         if (!passesBothGate(u.keyframe, w, h) || !passesPipGate(u.keyframe, w, h)) { gatedUnits++; return }
         width = w; height = h
         if (firstFrameMs == null) {
@@ -413,7 +481,19 @@ internal class LiveStream(
         session.videoGapListeners -= gapListener
         try {
             if (session.isConnected) {
-                if (ownSession) session.sendRawLevel2(ownSessionStop(channel), channel, Cmd.STOP_REALTIME_MEDIA, signCode = 8)
+                // (Not when a newer stream has the session: the stop would end that one.)
+                if (ownSession) {
+                    if (session.ownLiveIs(ownLive)) {
+                        session.forgetLiveStart(channel)
+                        val body = ownSessionStop(channel)
+                        when (session.ownLiveSeal()) {
+                            P2PSession.OwnSeal.LEVEL2 -> session.sendRawLevel2(body, channel, Cmd.STOP_REALTIME_MEDIA, signCode = 8)
+                            P2PSession.OwnSeal.CLEAR -> session.sendRawCommand(Cmd.STOP_REALTIME_MEDIA, body, channel, 0, 1, session.nextClearCount(), 0)
+                            P2PSession.OwnSeal.REFUSED -> session.sendRawCommand(Cmd.STOP_REALTIME_MEDIA, body, channel, 0, 1, 0, 0)
+                            P2PSession.OwnSeal.LEVEL1 -> session.sendCommand(Cmd.STOP_REALTIME_MEDIA, channel)
+                        }
+                    }
+                }
                 else session.sendMediaPayloadLevel2(Cmd.STOP_REALTIME_MEDIA, channel, emptyMap<String, Any>())
             }
         } catch (_: Exception) {}

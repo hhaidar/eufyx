@@ -23,13 +23,26 @@ data class Device(
 ) {
     val battery: Int? get() = (props["battery"] as? Number)?.toInt()
     val wifiRssi: Int? get() = (props["wifiRssi"] as? Number)?.toInt()
+    /**
+     * Offline: no Wi-Fi at all (a HomeBase camera's -100), or the cloud's 1131 (`deviceStatus`) false, which a camera
+     * that is its own station reports when it can't be reached while its last signal reading stays. Some indoor models
+     * also report their on/off there, so a camera switched off reads as off first.
+     */
     val state: CameraState
         get() = when {
             (wifiRssi ?: 0) <= -100 -> CameraState.OFFLINE
             props["enabled"] == false -> CameraState.OFF
+            props["deviceStatus"] == false -> CameraState.OFFLINE
             else -> CameraState.ON
         }
     val hasPtz: Boolean get() = "ptz" in capabilities
+    /** A camera that is its own station (no HomeBase): it streams over its one session and takes one viewer at a time. */
+    val ownStation: Boolean get() = stationSn == null || stationSn == sn
+    /**
+     * One of eufy Baby's products (baby monitors, the Smart Sock and its base): every model of theirs is a T83xx, and
+     * no security camera is.
+     */
+    val baby: Boolean get() = model.trim().uppercase().startsWith("T83")
     /**
      * The eufyCam S4 (T8172): two lenses in one picture, and the pan/tilt extras built and measured on it alone
      * (go-anywhere aim, tracking, linkage, calibration, cruise, default angle). Other pan/tilt cameras get the pad,

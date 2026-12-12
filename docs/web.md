@@ -40,8 +40,9 @@ names it answers to.
   as soon as the page finds it's signed out), else the browser's language; the last one used skips it. Flags are a
   sprite (`public/img/flags.png`, from flag-icons, MIT): Windows has no flag emoji.
 - **Cameras**: a card per camera (latest event picture, on/off switch, Live · Playback · Events, signal and power),
-  then the other devices (HomeBases first). Both groups can be rearranged by dragging; the order is saved in this
-  browser.
+  eufy Baby's monitors (models T83xx) under their own heading, then the other devices (HomeBases first; the Smart
+  Sock and its base are devices, not cameras). Each group can be rearranged by dragging; the order is saved in this
+  browser. A camera is offline with no Wi-Fi at all or when the cloud's 1131 (`deviceStatus`) is false.
 - **Events**: every camera's events, newest first, as one feed across days; filter by camera and by what was
   detected; click one to play it. Each event has a download button beside Watch: the browser saves the clip as
   "<camera> event <date time>.mp4" (from `/api/devices/:sn/events/:id/video`, the same MP4 the player plays).

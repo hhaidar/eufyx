@@ -194,7 +194,7 @@ struct Undo {
 fn live_cameras(m: &Model) -> Vec<Device> {
     let order = m.settings.camera_order();
     let mut v: Vec<Device> = m.home.cameras.iter().filter(|d| d.state() == CameraState::On).cloned().collect();
-    v.sort_by_key(|d| (order.iter().position(|s| s == &d.sn).unwrap_or(usize::MAX), d.name.to_lowercase()));
+    v.sort_by_key(|d| (d.baby(), order.iter().position(|s| s == &d.sn).unwrap_or(usize::MAX), d.name.to_lowercase()));
     v
 }
 
