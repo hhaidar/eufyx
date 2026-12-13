@@ -5,7 +5,7 @@ import { $, h, icon, api, wsUrl, brandMark, wordmark } from "./util.js";
 import { store, notify, subscribe, loadDevices, loadThumb, isCamera } from "./state.js";
 import { route, go, back, onRoute } from "./router.js";
 import { signInView } from "./signin.js";
-import { homePage } from "./home.js";
+import { homePage, GROUPS } from "./home.js";
 import { eventsPage } from "./events.js";
 import { settingsPage, handlePushEvent } from "./settings.js";
 import { cameraPage, homeBasePage } from "./device.js";
@@ -14,6 +14,8 @@ import { openPlayer, closePlayer, playerOpen } from "./player.js";
 
 const TABS = [
   ["cameras", "Cameras", "cams"],
+  ["baby", "Baby", "baby"],
+  ["devices", "Devices", "base"],
   ["events", "Events", "bell"],
   ["settings", "Settings", "settings"],
 ];
@@ -69,7 +71,7 @@ let detail = null;
 
 function page(key) {
   if (!pages[key]) {
-    pages[key] = key === "cameras" ? homePage() : key === "events" ? eventsPage() : settingsPage();
+    pages[key] = GROUPS[key] ? homePage(key) : key === "events" ? eventsPage() : settingsPage();
     const sec = h("section.page", { dataset: { page: key }, hidden: true }, pages[key].el);
     sections[key] = sec;
     pagesEl.append(sec);
@@ -86,7 +88,7 @@ function showSection(key, tab) {
     if (on) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
-  tabbar.style.setProperty("--i", String(Math.max(0, TABS.findIndex(([k]) => k === tab))));
+  tabbar.style.setProperty("--i", String(Math.max(0, offeredTabs().indexOf(tab))));
   if (current !== key) {
     pages[current]?.hide?.();
     current = key;
@@ -143,8 +145,9 @@ function showBase(r, first) {
     document.title = `${zones ? "Activity zones · " : ""}${name} · eufyX`;
     return;
   }
-  const key = TABS.some(([k]) => k === first) ? first : "cameras";
-  if (key !== first) return go("/cameras", { replace: true });
+  const offered = offeredTabs();
+  const key = offered.includes(first) ? first : offered[0];
+  if (key !== first) return go(`/${key}`, { replace: true });
   const p = page(key);
   showSection(key, key);
   document.title = `${p.title} · eufyX`;
@@ -225,7 +228,31 @@ function onDeviceEvent(msg) {
   }
 }
 
+/**
+ * The tabs offered: Cameras, Baby and Devices each only when it has something to show (before the list is in,
+ * Cameras), then Events and Settings.
+ */
+function offeredTabs() {
+  const loaded = store.loaded && store.devices.length > 0;
+  return TABS.map(([k]) => k).filter((k) => {
+    const g = GROUPS[k];
+    if (!g) return true;
+    if (!loaded) return k === "cameras";
+    return store.devices.some((d) => (isCamera(d) ? g.cam(d) : g.other(d)));
+  });
+}
+
+/** Show only the offered tabs; on a tab no longer offered, go to the first one. */
+function updateTabs() {
+  const offered = offeredTabs();
+  for (const a of document.querySelectorAll(".nav-item")) a.hidden = !offered.includes(a.dataset.tab);
+  tabbar.style.setProperty("--n", String(offered.length));
+  const first = route().parts[0];
+  if (GROUPS[first] && !offered.includes(first)) go(`/${offered[0]}`, { replace: true });
+}
+
 subscribe((kind) => {
+  if (kind === "devices") updateTabs();
   if (kind !== "push") return;
   pushDot.classList.toggle("up", store.pushUp === true);
   pushDot.classList.toggle("down", store.pushUp === false);

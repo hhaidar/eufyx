@@ -111,7 +111,23 @@ impl<T: ?Sized> Listeners<T> {
 
 struct Unacked { datagram: Vec<u8>, first: Instant, last: Instant }
 
-struct SendState { seq: u16, level2_seq: u32, unacked: HashMap<u16, Unacked>, clear_count: u8 }
+/// How an own-session live start and stop are sealed (see [`P2PSession::own_live_seal`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnSeal { Level2, Clear, Refused, Level1 }
+
+struct SendState {
+    seq: u16,
+    level2_seq: u32,
+    unacked: HashMap<u16, Unacked>,
+    clear_count: u8,
+    /// Each channel's own-session live start still being retransmitted (its sequence number).
+    live_starts: HashMap<u8, u16>,
+}
+
+thread_local! {
+    /// Set while an own-session live start is being sent: the channel it's for (see [`P2PSession::send_live_start`]).
+    static LIVE_START: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
+}
 
 struct Level2 { key: [u8; 32], gcm: Arc<GcmKey> }
 
@@ -142,6 +158,8 @@ pub(crate) struct P2PSession {
     peer: RwLock<Option<SocketAddr>>,
     level2: RwLock<Option<Level2>>,
     gateway_cipher_id: AtomicI32,
+    /// The newest own-session live stream on this session (see [`P2PSession::claim_own_live`]).
+    own_live: AtomicU64,
     level2_negotiating: AtomicBool,
     /// Milliseconds since `created` of the last PONG/ACK from the peer (0 = never).
     last_peer_answer: AtomicU64,
@@ -230,6 +248,7 @@ impl P2PSession {
             peer: RwLock::new(None),
             level2: RwLock::new(None),
             gateway_cipher_id: AtomicI32::new(-1),
+            own_live: AtomicU64::new(0),
             level2_negotiating: AtomicBool::new(false),
             last_peer_answer: AtomicU64::new(0),
             connected_at_ms: AtomicI64::new(0),
@@ -237,7 +256,7 @@ impl P2PSession {
             relay_step: Mutex::new(None),
             saw_lookup_addr: AtomicBool::new(false),
             accepted: AtomicBool::new(false),
-            send: Mutex::new(SendState { seq: 0, level2_seq: 0, unacked: HashMap::new(), clear_count: 0 }),
+            send: Mutex::new(SendState { seq: 0, level2_seq: 0, unacked: HashMap::new(), clear_count: 0, live_starts: HashMap::new() }),
             next_id: AtomicU64::new(1),
             frame_listeners: Listeners::new(),
             gap_listeners: Listeners::new(),
@@ -378,6 +397,7 @@ impl P2PSession {
             payload.extend_from_slice(body);
             let dg = wire::frame_message(wire::DATA, &payload);
             if reliable { let now = Instant::now(); st.unacked.insert(s, Unacked { datagram: dg.clone(), first: now, last: now }); }
+            if let Some(ch) = LIVE_START.get() { st.live_starts.insert(ch, s); }
             dg
         };
         self.send_to(p, &dg);
@@ -385,6 +405,52 @@ impl P2PSession {
     }
 
     pub fn send_command(&self, command_type: u16, channel: u8) -> bool { self.send_data(command_type, &wire::void_command_payload(channel), true) }
+
+    /// How an own-session live start and stop are sealed on this session (SDK `startLiveMedia`'s choice): the GCM
+    /// key once negotiated; in the clear on cipher 0; the 1350 form on a station that refused level-2; else level 1.
+    pub fn own_live_seal(&self) -> OwnSeal {
+        if self.has_level2_key() { OwnSeal::Level2 }
+        else if self.gateway_cipher_id() == Some(0) { OwnSeal::Clear }
+        else if self.gateway_refused() { OwnSeal::Refused }
+        else { OwnSeal::Level1 }
+    }
+
+    /// A new own-session live stream takes the session: its number. An older stream's stop would stop the newer one
+    /// too (the same camera, channel and session), so a stream sends its stop only while it is still the newest.
+    pub fn claim_own_live(&self) -> u64 { self.own_live.fetch_add(1, Ordering::AcqRel) + 1 }
+    pub fn own_live_is(&self, n: u64) -> bool { self.own_live.load(Ordering::Acquire) == n }
+
+    /// Send an own-session live start (`send` sends it). A start still being retransmitted for the channel is given up
+    /// first, as the SDK does: a late copy of it would restart the stream the newer start (or a stop) is about.
+    pub fn send_live_start(&self, channel: u8, send: impl FnOnce() -> bool) -> bool {
+        self.forget_live_start(channel);
+        LIVE_START.set(Some(channel));
+        let sent = send();
+        LIVE_START.set(None);
+        sent
+    }
+
+    /// Stop retransmitting the channel's live start (before its stop, or a newer start).
+    pub fn forget_live_start(&self, channel: u8) {
+        let mut st = self.send.lock().unwrap();
+        if let Some(seq) = st.live_starts.remove(&channel) { st.unacked.remove(&seq); }
+    }
+
+    /// The `n` of the next command sent in the clear (header bytes `[01, n]`, SDK `nextClearCommandBytes`): counts
+    /// from 1, never 0.
+    pub fn next_clear_count(&self) -> u8 {
+        let mut st = self.send.lock().unwrap();
+        st.clear_count = st.clear_count % 255 + 1;
+        st.clear_count
+    }
+
+    /// `body` AES-128-ECB sealed with the level-1 key (zero-padded to whole blocks, SDK `encryptP2PData`).
+    pub fn seal_level1(&self, body: &[u8]) -> Vec<u8> { crypto::aes_ecb(true, &self.level1_key, &crypto::zero_pad16(body)) }
+
+    /// A command whose body is already sealed as it should go (SDK `buildRawCommandPayload`).
+    pub fn send_raw_command(&self, command_type: u16, body: &[u8], channel: u8, sign_code: u8, magic: [u8; 2], frame_type: u8) -> bool {
+        self.send_data(command_type, &wire::raw_command_payload(body, channel, sign_code, magic[0], magic[1], frame_type), true)
+    }
 
     pub fn send_string_command(&self, command_type: u16, value: &str, channel: u8) -> bool {
         self.send_data(command_type, &wire::string_command_payload(value, channel, Some(&self.level1_key), 1), true)
@@ -454,7 +520,7 @@ impl P2PSession {
     /// CMD_DATABASE / CMD_DATABASE_IMAGE requests ride a level-1 string payload (or clear on cipher 0).
     fn send_database(&self, value: &str, channel: u8) -> bool {
         if !self.has_level2_key() && self.gateway_cipher_id() == Some(0) {
-            let n = { let mut st = self.send.lock().unwrap(); st.clear_count = st.clear_count % 255 + 1; st.clear_count };
+            let n = self.next_clear_count();
             self.send_data(cmd::SET_PAYLOAD, &wire::raw_command_payload(value.as_bytes(), channel, 0, 1, n, 0), true)
         } else {
             self.send_data(cmd::SET_PAYLOAD, &wire::string_command_payload(value, channel, Some(&self.level1_key), 1), true)
@@ -1302,11 +1368,18 @@ fn on_gateway_info(s: &Arc<P2PSession>, data: &[u8], version: u8) {
         s.level2_tx.send_replace(Some(false));
         return;
     }
+    // A reply naming a cipher withdraws an earlier refusal (SDK `negotiateLevel2Key`).
+    s.gateway_refused.store(false, Ordering::Relaxed);
     if version != 8 {
-        // The RSA (v≠8) variant only keys set-payloads; HomeBase 3 answers v8 as well. Kept for whoever needs it (a
-        // lock's TRANSFER_PAYLOAD): opening it costs a cloud key lookup, so it isn't done here.
+        // The RSA (v≠8) kind (standalone cameras): no GCM key comes of it, only an AES-128-ECB key for 1350
+        // set-payloads, so live and the rest go at level 1 (SDK `negotiateLevel2Key`). It is opened in the
+        // background, and the wait for a GCM key ends now: waiting it out held every first command 8 s.
         let cipher_id = if data.len() >= 2 { crate::bytes::u16le(data, 0) as i32 } else { 0 };
+        s.gateway_cipher_id.store(cipher_id, Ordering::Relaxed);
         *s.gateway_rsa.lock().unwrap() = Some((cipher_id, data.to_vec()));
+        s.level2_tx.send_replace(Some(false));
+        let s2 = s.clone();
+        s.rt.spawn(async move { s2.derive_ecb_key().await; });
         return;
     }
     let cipher_id = if data.len() >= 2 { crate::bytes::u16le(data, 0) as i32 } else { 0 };

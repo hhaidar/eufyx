@@ -38,16 +38,22 @@ export function notify(kind, detail) {
 }
 
 export const isCamera = (d) => !!(d && (d.canLive || d.canSnapshot));
+/** One of eufy Baby's products (baby monitors, the Smart Sock and its base): the cloud files them under "eufy_care".
+ * Without a category, by model: every one of theirs is a T83xx, and no security device is. */
+export const isBaby = (d) => d?.category ? d.category === "eufy_care" : String(d?.model ?? "").trim().toUpperCase().startsWith("T83");
 export const isHomeBase = (d) => d?.deviceClass === "homebase";
 export const isLock = (d) => !!d?.capabilities?.includes("lock");
 export const hasPtz = (d) => !!d?.capabilities?.includes("ptz");
 export const isWired = (d) => WIRED_MODELS.has(String(d?.model ?? "").toUpperCase().slice(0, 5));
 
-/** "offline" (no link to the HomeBase: no Wi-Fi at all), "off" (switched off in eufy), or "on". */
+/** "offline" (no Wi-Fi at all, or out of reach), "off" (switched off in eufy), or "on". */
 export function camState(d) {
   const p = d?.properties ?? {};
   if (typeof p.wifiRssi === "number" && p.wifiRssi <= -100) return "offline";
-  return p.enabled === false ? "off" : "on";
+  if (p.enabled === false) return "off";
+  // 1131, false when a camera that is its own station can't be reached (its last signal reading stays). Some indoor
+  // models report their on/off there too, so a camera switched off reads as off first.
+  return p.deviceStatus === false ? "offline" : "on";
 }
 
 /**
@@ -227,7 +233,9 @@ export function othersOrder(a, b) {
 }
 
 export function cameras() {
-  return arranged(store.devices.filter(isCamera), "order.cameras", byName);
+  // Security cameras first, then eufy Baby's monitors (the home page heads them on their own).
+  const list = arranged(store.devices.filter(isCamera), "order.cameras", byName);
+  return [...list.filter((d) => !isBaby(d)), ...list.filter(isBaby)];
 }
 export function otherDevices() {
   return arranged(store.devices.filter((d) => !isCamera(d)), "order.others", othersOrder);

@@ -39,9 +39,12 @@ names it answers to.
   Cloudflare's trace, country.is and ipinfo.io at once (`GET /api/geo`, first answer wins, kept for the run; started
   as soon as the page finds it's signed out), else the browser's language; the last one used skips it. Flags are a
   sprite (`public/img/flags.png`, from flag-icons, MIT): Windows has no flag emoji.
-- **Cameras**: a card per camera (latest event picture, on/off switch, Live · Playback · Events, signal and power),
-  then the other devices (HomeBases first). Both groups can be rearranged by dragging; the order is saved in this
-  browser.
+- **Cameras · Baby · Devices**: a card per camera (latest event picture, on/off switch, Live · Playback · Events,
+  signal and power), then the group's other devices as tiles (HomeBases first). Cameras holds the security cameras,
+  Baby eufy Baby's products (the Smart Sock and its base as tiles), Devices the rest; each tab shows only when it has
+  something in it. The split is the cloud record's `category` ("eufy_care" is eufy Baby; else by model, T83xx). Each
+  can be rearranged by dragging; the order is saved in this browser. A camera is offline with no Wi-Fi at all or when
+  the cloud's 1131 (`deviceStatus`) is false.
 - **Events**: every camera's events, newest first, as one feed across days; filter by camera and by what was
   detected; click one to play it. Each event has a download button beside Watch: the browser saves the clip as
   "<camera> event <date time>.mp4" (from `/api/devices/:sn/events/:id/video`, the same MP4 the player plays).

@@ -79,6 +79,7 @@ impl Cache {
                         channel: o.get("channel").and_then(Value::as_i64).map(|c| c as i32),
                         capabilities: o.get("capabilities").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
                         props: props.unwrap_or_default(),
+                        category: o.get("category").and_then(Value::as_str).map(str::to_string),
                     })
                 })
                 .collect(),
@@ -101,7 +102,7 @@ impl Cache {
                     props.insert(k.clone(), j);
                 }
                 json!({
-                    "sn": d.sn, "name": d.name, "model": d.model, "kind": kind_name(d.kind), "stationSn": d.station_sn,
+                    "sn": d.sn, "name": d.name, "model": d.model, "kind": kind_name(d.kind), "category": d.category, "stationSn": d.station_sn,
                     "channel": d.channel, "capabilities": d.capabilities.iter().collect::<Vec<_>>(), "props": props,
                 })
             })

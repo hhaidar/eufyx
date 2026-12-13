@@ -487,7 +487,7 @@ impl EventsUi {
         if let Some(opened) = self.camera_menu {
             let mut cams = m.home.cameras.clone();
             let order = m.settings.camera_order();
-            cams.sort_by_key(|d| (order.iter().position(|s| s == &d.sn).unwrap_or(usize::MAX), d.name.to_lowercase()));
+            cams.sort_by_key(|d| (d.baby(), order.iter().position(|s| s == &d.sn).unwrap_or(usize::MAX), d.name.to_lowercase()));
             let (picked, close) = popup(ui, Id::unique("ev-cam-menu"), cam_resp.rect.left_bottom() + Vec2::new(0.0, 6.0), Align2::LEFT_TOP, 220.0, opened, |ui| {
                 let mut picked: Option<Option<String>> = None;
                 if menu_item(ui, "All cameras", camera.is_none(), Id::unique("evm-all")) {

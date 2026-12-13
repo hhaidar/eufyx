@@ -67,6 +67,8 @@ pub(crate) fn codec_from_model(model: &str) -> Option<&'static str> {
     else if m.starts_with("T74") || m.starts_with("T85") { "lock" }
     else if m.starts_with("T8960") { "keypad" }
     else if m.starts_with("T89") { "sensor" }
+    // The Smart Sock (a baby's sock) and its base: no picture, though the base hangs off nothing and the sock off it.
+    else if m.starts_with("T8340") || m.starts_with("T8351") { "sock" }
     else if m.starts_with("T8L") { "light" }
     else if m.starts_with("T87A") { "display" }
     else if m.starts_with("T87B") { "tracker" }
@@ -117,6 +119,9 @@ pub(crate) fn to_info(raw: Value, params: BTreeMap<i32, String>) -> Option<Devic
         Some(s) => s.capabilities.iter().map(|c| c.to_string()).collect(),
         None => fallback_capabilities(if kind == DeviceKind::Camera { Some("camera") } else { codec }, &params),
     };
+    // "zoom": the camera zooms a second (telephoto) lens itself, as the SDK's `hasZoomEvidence`: it reports 6204 / 6205.
+    // A one-lens pan/tilt camera (a baby monitor, an indoor cam) doesn't; the player zooms its picture instead.
+    if kind == DeviceKind::Camera && [6204, 6205].iter().any(|p| params.contains_key(p)) { caps.insert("zoom".into()); }
     // "power": the card's on/off switch is offered (see control::power_wire).
     if kind == DeviceKind::Camera && control::power_wire(&model, station != sn, j::i(raw.get("device_type"))).is_some() { caps.insert("power".into()); }
     let name = j::s(raw.get("device_name")).filter(|n| !n.is_empty())
@@ -131,7 +136,8 @@ pub(crate) fn to_info(raw: Value, params: BTreeMap<i32, String>) -> Option<Devic
     if kind == DeviceKind::Lock {
         props.insert("lockState".into(), params.get(&6000).map(|v| PropValue::Str(v.clone())).unwrap_or(PropValue::Null));
     }
-    let device = Device { sn: sn.clone(), name, model, kind, station_sn: Some(station.clone()), channel, capabilities: caps, props };
+    let category = j::s(raw.get("category")).filter(|c| !c.is_empty());
+    let device = Device { sn: sn.clone(), name, model, kind, station_sn: Some(station.clone()), channel, capabilities: caps, props, category };
     Some(DeviceInfo {
         device,
         station_sn: station,
@@ -227,6 +233,11 @@ mod tests {
         assert_eq!(info(j::json!({"device_sn": "T8900P0000000001", "device_model": "T8900", "parent_sn": "T8030P0000000001"}), &[]).device.kind, DeviceKind::Other);
         assert_eq!(info(j::json!({"device_sn": "X1P0000000001", "device_model": "X1", "parent_sn": "T8030P0000000001"}), &[]).device.kind, DeviceKind::Camera);
         assert_eq!(info(j::json!({"device_sn": "X1P0000000002", "device_model": "X1"}), &[]).device.kind, DeviceKind::Other);
+        // The Smart Sock and its base aren't cameras.
+        let base = info(j::json!({"device_sn": "T8351P0000000001", "device_model": "T8351"}), &[]);
+        assert_eq!(base.device.kind, DeviceKind::Other);
+        assert!(!base.device.capabilities.contains("video"));
+        assert_eq!(info(j::json!({"device_sn": "T8340P0000000001", "device_model": "T8340", "parent_sn": "T8351P0000000001"}), &[]).device.kind, DeviceKind::Other);
     }
 
     #[test]

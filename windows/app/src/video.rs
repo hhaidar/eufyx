@@ -142,6 +142,8 @@ pub struct VideoView {
     tx: f32,
     ty: f32,
     key: (String, u32, u32),
+    /// The last layout: the view's size and the unzoomed picture's (points), for [`VideoView::set_zoom`].
+    sizes: (f32, f32, f32, f32),
 }
 
 impl VideoView {
@@ -150,11 +152,26 @@ impl VideoView {
         let surface = Surface { player, renderer, last: Mutex::new(None) };
         #[cfg(target_os = "macos")]
         let surface = Surface { player, renderer, target: Mutex::new(eufy_media::VideoTarget::new()) };
-        VideoView { surface: Arc::new(surface), zoom: 1.0, tx: 0.0, ty: 0.0, key: (String::new(), 0, 0) }
+        VideoView { surface: Arc::new(surface), zoom: 1.0, tx: 0.0, ty: 0.0, key: (String::new(), 0, 0), sizes: (0.0, 0.0, 0.0, 0.0) }
     }
 
     pub fn zoomed(&self) -> bool { self.zoom > 1.001 }
     pub fn reset_zoom(&mut self) { self.zoom = 1.0; }
+    pub fn zoom(&self) -> f32 { self.zoom }
+
+    /// Zoom the picture to `z` (1–8) around the view's centre: the player's zoom buttons on a camera that can't zoom
+    /// itself.
+    pub fn set_zoom(&mut self, z: f32) {
+        let nz = z.clamp(1.0, 8.0);
+        let (mw, mh, bw, bh) = self.sizes;
+        if bw > 0.0 && bh > 0.0 {
+            let ux = (mw / 2.0 - self.tx) / (bw * self.zoom);
+            let uy = (mh / 2.0 - self.ty) / (bh * self.zoom);
+            self.tx = mw / 2.0 - ux * bw * nz;
+            self.ty = mh / 2.0 - uy * bh * nz;
+        }
+        self.zoom = nz;
+    }
 
     /// Lay out and draw the video in `rect`. `vw`/`vh`: the stream's frame size (0 before the first frame).
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, vw: u32, vh: u32, lens: &str, interact: bool) -> ViewOut {
@@ -178,6 +195,7 @@ impl VideoView {
         let bh = bw / aspect;
         let bx = (mw - bw) / 2.0;
         let by = (mh - bh) / 2.0;
+        self.sizes = (mw, mh, bw, bh);
         let key = (view.to_string(), vw, vh);
         if key != self.key || split {
             if key != self.key {

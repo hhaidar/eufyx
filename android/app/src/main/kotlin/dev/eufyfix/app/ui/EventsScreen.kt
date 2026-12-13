@@ -127,7 +127,7 @@ fun EventsScreen(model: AppModel, onPlay: (RecordedEvent) -> Unit, onPeople: () 
     val rows = feed.rows
     val order = model.settings.cameraOrder
     val cams = remember(home.cameras, order) {
-        home.cameras.sortedWith(compareBy({ order.indexOf(it.sn).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it.name.lowercase() }))
+        home.cameras.sortedWith(compareBy({ it.baby }, { order.indexOf(it.sn).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it.name.lowercase() }))
     }
     val names = remember(home.cameras) { home.cameras.associate { it.sn to it.name } }
     val gridState = rememberLazyGridState()

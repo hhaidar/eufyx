@@ -319,6 +319,7 @@ impl Controller {
     /// Live can be shown: the camera is on.
     pub fn can_live(&self) -> bool { self.device.as_ref().map(|d| d.state() == CameraState::On).unwrap_or(true) }
     pub fn has_ptz(&self) -> bool { self.device.as_ref().map(|d| d.has_ptz()).unwrap_or(false) }
+    pub fn has_zoom(&self) -> bool { self.device.as_ref().map(|d| d.has_zoom()).unwrap_or(false) }
     /// Playback as a day timeline (24/7 footage to scrub through), else the day's events as clips.
     pub fn timeline_view(&self) -> bool { self.continuous || !self.ranges.is_empty() }
 
@@ -1615,18 +1616,23 @@ impl Controller {
 
     /// Live video stopped arriving while the stream still counts as up (a Wi-Fi roam): after 2.5 s without video,
     /// drop the station's sessions and hand over to a fresh stream; the frozen picture stays until it has one.
+    /// A camera that is its own station is given 10 s and keeps its session: it refuses a second one while it holds
+    /// the first, its stream asks again by itself after 6 s without media, and it pauses longer than a HomeBase does.
     fn watch_stalls(&mut self, m: &mut Model, st: &PlayerState) {
         if self.tab != "live" || self.on_screen != Some("live") || self.backgrounded || st.phase != Phase::Playing || st.handing_over || st.last_video_ns == 0 {
             return;
         }
         let quiet = (eufy_media::now_ns() - st.last_video_ns) / 1_000_000;
-        if quiet < 2500 || self.last_recovery.map(|t| t.elapsed() < Duration::from_secs(8)).unwrap_or(false) {
+        let own = self.device.as_ref().is_some_and(|d| d.own_station());
+        if quiet < if own { 10_000 } else { 2500 } || self.last_recovery.map(|t| t.elapsed() < Duration::from_secs(8)).unwrap_or(false) {
             return;
         }
         self.last_recovery = Some(Instant::now());
         self.recoveries += 1;
-        m.log(&format!("[player] live: no video for {quiet} ms; moving to a fresh session"));
-        self.backend.link_stalled(&self.sn);
+        m.log(&format!("[player] live: no video for {quiet} ms; moving to a fresh {}", if own { "stream" } else { "session" }));
+        if !own {
+            self.backend.link_stalled(&self.sn);
+        }
         self.live_handover();
         self.stall_note_at = Some(Instant::now() + Duration::from_millis(2500));
     }

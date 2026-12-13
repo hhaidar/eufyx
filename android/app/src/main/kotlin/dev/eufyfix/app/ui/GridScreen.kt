@@ -94,7 +94,7 @@ private fun isDual(d: Device) = d.dualLens
 
 private fun ordered(model: AppModel, cams: List<Device>): List<Device> {
     val order = model.settings.cameraOrder
-    return cams.sortedWith(compareBy<Device>({ order.indexOf(it.sn).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it.name.lowercase() }))
+    return cams.sortedWith(compareBy<Device>({ it.baby }, { order.indexOf(it.sn).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it.name.lowercase() }))
 }
 
 /** The grid's cameras: the chosen ones that are on, else the first that are on; never more than [GRID_MAX]. */

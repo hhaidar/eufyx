@@ -456,7 +456,8 @@ impl PlayerScreen {
         // PTZ: one button that opens the pad, the PTZ lens's zoom above it.
         if live && self.ctl.has_ptz() {
             let lift = if below { full.bottom() - video_rect.bottom() } else if side { 0.0 } else { strip_h };
-            let right = vo.picture.right().min(main.right()) - 10.0;
+            // At the right edge (not the picture's, which a pillarboxed picture leaves mid-window).
+            let right = main.right() - 10.0;
             let bottom = main.bottom() - lift - 4.0;
             self.ptz_controls(ui, m, &st, Pos2::new(right, bottom), main);
         }
@@ -941,15 +942,20 @@ impl PlayerScreen {
             }
             bottom -= 62.0;
         }
-        // The PTZ lens's zoom, whenever that lens is in view (a one-lens pan/tilt camera's picture is all PTZ lens).
+        // The zoom: the PTZ lens's own, whenever that lens is in view, on a camera that zooms itself (the SDK offers it
+        // only on those); on a one-lens pan/tilt camera (a baby monitor's) the camera ignored it, so there the buttons
+        // zoom the picture, as the wheel or a pinch does.
+        let own = self.ctl.has_zoom();
         let zoomable = if self.ctl.dual_lens() { video::ptz_visible(st.width, st.height, &self.ctl.lens) } else { st.width > 0 };
         if zoomable {
-            let z = self.ctl.ptz_zoom;
+            let z = if own { self.ctl.ptz_zoom } else { self.view.zoom().round() as i32 };
+            let zoom_to = |s: &mut Self, m: &mut Model, level: i32| if own { s.ctl.zoom_ptz(m, level) } else { s.view.set_zoom(level as f32) };
+            let what = if own { "the PTZ lens" } else { "the picture" };
             let rail = Rect::from_min_max(Pos2::new(right_bottom.x - 48.0, bottom - 120.0), Pos2::new(right_bottom.x - 4.0, bottom));
             ui.painter().rect_filled(rail, 22, black(0x40));
             ui.painter().rect_stroke(rail, 22, Stroke::new(1.0, white(0x33)), StrokeKind::Inside);
-            if icon_button(ui, Pos2::new(rail.center().x, rail.top() + 22.0), 38.0, Icon::Plus, 18.0, Color32::WHITE, Id::unique("ptz-zin"), z < 8).on_hover_text("Zoom the PTZ lens in").clicked() {
-                self.ctl.zoom_ptz(m, z + 1);
+            if icon_button(ui, Pos2::new(rail.center().x, rail.top() + 22.0), 38.0, Icon::Plus, 18.0, Color32::WHITE, Id::unique("ptz-zin"), z < 8).on_hover_text(format!("Zoom {what} in")).clicked() {
+                zoom_to(self, m, z + 1);
             }
             let lr = Rect::from_center_size(rail.center(), Vec2::new(38.0, 26.0));
             let lresp = click_enabled(ui, lr, Id::unique("ptz-z1"), z > 1).on_hover_text("Back to 1×");
@@ -958,10 +964,10 @@ impl PlayerScreen {
             }
             text(ui, lr.center(), Align2::CENTER_CENTER, format!("{z}×"), bold(12.0), if z > 1 { Color32::from_rgb(0x11, 0x11, 0x11) } else { white(0xD9) });
             if lresp.clicked() {
-                self.ctl.zoom_ptz(m, 1);
+                zoom_to(self, m, 1);
             }
-            if icon_button(ui, Pos2::new(rail.center().x, rail.bottom() - 22.0), 38.0, Icon::Minus, 18.0, Color32::WHITE, Id::unique("ptz-zout"), z > 1).on_hover_text("Zoom the PTZ lens out").clicked() {
-                self.ctl.zoom_ptz(m, z - 1);
+            if icon_button(ui, Pos2::new(rail.center().x, rail.bottom() - 22.0), 38.0, Icon::Minus, 18.0, Color32::WHITE, Id::unique("ptz-zout"), z > 1).on_hover_text(format!("Zoom {what} out")).clicked() {
+                zoom_to(self, m, z - 1);
             }
         }
     }

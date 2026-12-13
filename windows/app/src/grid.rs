@@ -194,7 +194,7 @@ struct Undo {
 fn live_cameras(m: &Model) -> Vec<Device> {
     let order = m.settings.camera_order();
     let mut v: Vec<Device> = m.home.cameras.iter().filter(|d| d.state() == CameraState::On).cloned().collect();
-    v.sort_by_key(|d| (order.iter().position(|s| s == &d.sn).unwrap_or(usize::MAX), d.name.to_lowercase()));
+    v.sort_by_key(|d| (d.baby(), order.iter().position(|s| s == &d.sn).unwrap_or(usize::MAX), d.name.to_lowercase()));
     v
 }
 
@@ -789,7 +789,7 @@ mod tests {
     use super::*;
 
     fn cam(sn: &str, model: &str) -> Device {
-        Device { sn: sn.into(), name: sn.into(), model: model.into(), kind: eufy_core::DeviceKind::Camera, station_sn: None, channel: None, capabilities: Default::default(), props: Default::default() }
+        Device { sn: sn.into(), name: sn.into(), model: model.into(), kind: eufy_core::DeviceKind::Camera, station_sn: None, channel: None, capabilities: Default::default(), props: Default::default(), category: None }
     }
 
     #[test]

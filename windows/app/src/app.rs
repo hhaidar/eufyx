@@ -18,6 +18,10 @@ use crate::widgets::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Cameras,
+    /// eufy Baby's products (monitors, the Smart Sock and its base).
+    Baby,
+    /// The other devices (HomeBases, locks, …).
+    Devices,
     Events,
     Settings,
 }
@@ -462,12 +466,24 @@ impl App {
         let mut child = root.new_child(egui::UiBuilder::new().max_rect(page_rect).id_salt(("tab", self.tab as u8)));
         child.set_clip_rect(page_rect);
         self.model.events_watched = self.tab == Tab::Events;
+        // The device tabs offered: each only when it has something to show (before the list is in, Cameras). A tab
+        // gone falls back to the first one offered.
+        let h = &self.model.home;
+        let loaded = !h.cameras.is_empty() || !h.others.is_empty();
+        let has_cameras = !loaded || h.cameras.iter().any(|d| !d.baby());
+        let has_baby = h.cameras.iter().chain(h.others.iter()).any(|d| d.baby());
+        let has_devices = h.others.iter().any(|d| !d.baby());
+        let offered = |t: Tab| match t { Tab::Cameras => has_cameras, Tab::Baby => has_baby, Tab::Devices => has_devices, _ => true };
+        if !offered(self.tab) {
+            self.tab = [Tab::Cameras, Tab::Baby, Tab::Devices].into_iter().find(|&t| offered(t)).unwrap_or(Tab::Events);
+        }
         match self.tab {
-            Tab::Cameras => {
+            Tab::Cameras | Tab::Baby | Tab::Devices => {
                 if f5 {
                     self.model.refresh(false);
                 }
-                if let Some(a) = crate::home::show(&mut child, &mut self.model, &mut self.updates) {
+                let group = match self.tab { Tab::Baby => crate::home::Group::Baby, Tab::Devices => crate::home::Group::Devices, _ => crate::home::Group::Cameras };
+                if let Some(a) = crate::home::show(&mut child, &mut self.model, &mut self.updates, group) {
                     nav = Some(match a {
                         HomeAction::Player(sn, tab) => Nav::Player { sn, tab, event: None },
                         HomeAction::Events(sn) => Nav::Events { sn, day: crate::util::today() },
@@ -493,7 +509,13 @@ impl App {
             }
         }
         // The rail, or the floating bar.
-        let tabs = [(Tab::Cameras, "Cameras", Icon::Cams), (Tab::Events, "Events", Icon::Bell), (Tab::Settings, "Settings", Icon::Settings)];
+        let tabs: Vec<(Tab, &str, Icon)> = [
+            (Tab::Cameras, "Cameras", Icon::Cams),
+            (Tab::Baby, "Baby", Icon::Baby),
+            (Tab::Devices, "Devices", Icon::Base),
+            (Tab::Events, "Events", Icon::Bell),
+            (Tab::Settings, "Settings", Icon::Settings),
+        ].into_iter().filter(|t| offered(t.0)).collect();
         if wide {
             let rail = Rect::from_min_size(full.min, Vec2::new(rail_w, full.height()));
             root.painter().rect_filled(rail, 0, PANEL);
@@ -511,12 +533,12 @@ impl App {
                 }
             }
         } else {
-            let w = (full.width() - 32.0).min(420.0);
+            let w = (full.width() - 32.0).min(140.0 * tabs.len() as f32);
             let bar = Rect::from_min_size(Pos2::new(full.center().x - w / 2.0, full.bottom() - 10.0 - 62.0), Vec2::new(w, 62.0));
             root.painter().rect_filled(bar, 31, Color32::from_rgba_unmultiplied(0x15, 0x18, 0x1E, 0xF7));
             root.painter().rect_stroke(bar, 31, Stroke::new(1.0, white(0x1A)), StrokeKind::Inside);
             let inner = bar.shrink(5.0);
-            let slot = inner.width() / 3.0;
+            let slot = inner.width() / tabs.len() as f32;
             let idx = tabs.iter().position(|t| t.0 == self.tab).unwrap_or(0) as f32;
             let x = root.ctx().animate_value_with_time(Id::unique("bar-pill"), idx, 0.18);
             root.painter().rect_filled(Rect::from_min_size(Pos2::new(inner.left() + slot * x, inner.top()), Vec2::new(slot, inner.height())), 26, alpha(ACCENT, 0.16));

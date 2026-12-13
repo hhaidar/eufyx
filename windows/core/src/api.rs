@@ -37,17 +37,36 @@ pub struct Device {
     pub capabilities: BTreeSet<String>,
     /// Readable properties by SDK-style name (battery, wifiRssi, enabled, nightVision, timeZone, continuousRecording, ...).
     pub props: BTreeMap<String, PropValue>,
+    /// The cloud record's `category`: eufy's product line, "eufy_security" or "eufy_care" (eufy Baby); None when
+    /// unknown (a list cached before it was kept).
+    pub category: Option<String>,
 }
 
 impl Device {
     pub fn battery(&self) -> Option<i64> { self.props.get("battery").and_then(PropValue::as_i64) }
     pub fn wifi_rssi(&self) -> Option<i64> { self.props.get("wifiRssi").and_then(PropValue::as_i64) }
+    /// Offline: no Wi-Fi at all (a HomeBase camera's -100), or the cloud's 1131 (`deviceStatus`) false, which a camera
+    /// that is its own station reports when it can't be reached while its last signal reading stays. Some indoor models
+    /// also report their on/off there, so a camera switched off reads as off first.
     pub fn state(&self) -> CameraState {
         if self.wifi_rssi().unwrap_or(0) <= -100 { CameraState::Offline }
         else if self.props.get("enabled").and_then(PropValue::as_bool) == Some(false) { CameraState::Off }
+        else if self.props.get("deviceStatus").and_then(PropValue::as_bool) == Some(false) { CameraState::Offline }
         else { CameraState::On }
     }
     pub fn has_ptz(&self) -> bool { self.capabilities.contains("ptz") }
+    /// The camera zooms itself (a telephoto lens, the S4's); otherwise only the picture can be zoomed.
+    pub fn has_zoom(&self) -> bool { self.capabilities.contains("zoom") || self.dual_lens() }
+    /// One of eufy Baby's products (baby monitors, the Smart Sock and its base): the cloud files them under
+    /// "eufy_care". Without a category, by model: every one of theirs is a T83xx, and no security device is.
+    pub fn baby(&self) -> bool {
+        match &self.category {
+            Some(c) => c == "eufy_care",
+            None => self.model.trim().to_uppercase().starts_with("T83"),
+        }
+    }
+    /// A camera that is its own station (no HomeBase): it streams over its one session and takes one viewer at a time.
+    pub fn own_station(&self) -> bool { self.station_sn.as_deref().is_none_or(|s| s == self.sn) }
     /// The eufyCam S4 (T8172): two lenses in one picture, and the pan/tilt extras built and measured on it alone
     /// (go-anywhere aim, tracking, linkage, calibration, cruise, default angle). Other pan/tilt cameras get the pad,
     /// zoom, turn speed and presets.
@@ -410,5 +429,39 @@ impl ActivityZones {
     /// The list for (lens, position), or an empty one.
     pub fn list(&self, lens: ZoneLens, position: Option<i32>) -> ZoneList {
         self.lists.iter().find(|l| l.lens == lens && l.position == position).cloned().unwrap_or(ZoneList { lens, position, zones: vec![] })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(model: &str, props: &[(&str, PropValue)]) -> Device {
+        Device {
+            sn: "T0000P1000000000".into(), name: "Test".into(), model: model.into(), kind: DeviceKind::Camera,
+            station_sn: None, channel: None, capabilities: BTreeSet::new(),
+            props: props.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(), category: None,
+        }
+    }
+
+    #[test]
+    fn offline_and_off() {
+        // Out of reach: 1131 false while the last signal reading stays.
+        assert_eq!(device("T8354", &[("wifiRssi", PropValue::Int(-36)), ("deviceStatus", PropValue::Bool(false))]).state(), CameraState::Offline);
+        assert_eq!(device("T8354", &[("wifiRssi", PropValue::Int(-40)), ("deviceStatus", PropValue::Bool(true))]).state(), CameraState::On);
+        // No Wi-Fi at all, and a camera switched off (off wins over 1131, which some models use for on/off).
+        assert_eq!(device("T8160", &[("wifiRssi", PropValue::Int(-100))]).state(), CameraState::Offline);
+        assert_eq!(device("T8441", &[("enabled", PropValue::Bool(false)), ("deviceStatus", PropValue::Bool(false))]).state(), CameraState::Off);
+    }
+
+    #[test]
+    fn baby_products() {
+        assert!(device("T8354", &[]).baby());
+        assert!(device("T8340", &[]).baby());
+        assert!(!device("T8172", &[]).baby());
+        // The cloud's category decides when it is known.
+        let care = |model: &str, c: &str| Device { category: Some(c.into()), ..device(model, &[]) };
+        assert!(care("T8999", "eufy_care").baby());
+        assert!(!care("T8354", "eufy_security").baby());
     }
 }

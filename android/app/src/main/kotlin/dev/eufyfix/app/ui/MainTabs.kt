@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -55,6 +56,8 @@ private data class Tab(val key: String, val label: String, val icon: ImageVector
 
 private val TABS = listOf(
     Tab("cameras", "Cameras", Ic.cams),
+    Tab("baby", "Baby", Ic.baby),
+    Tab("devices", "Devices", Ic.base),
     Tab("events", "Events", Ic.bell),
     Tab("settings", "Settings", Ic.settings),
 )
@@ -76,14 +79,28 @@ fun MainTabs(
     onOpen: (sn: String, tab: String, event: RecordedEvent?) -> Unit,
 ) {
     val holder = rememberSaveableStateHolder()
-    androidx.activity.compose.BackHandler(enabled = tab != "cameras") { onTab("cameras") }
+    // The device tabs offered: each only when it has something to show (before the list is in, Cameras). A tab gone
+    // falls back to the first one offered.
+    val home by model.home.collectAsStateWithLifecycle()
+    val loaded = home.cameras.isNotEmpty() || home.others.isNotEmpty()
+    val tabs = TABS.filter { t ->
+        when (t.key) {
+            "cameras" -> !loaded || home.cameras.any { !it.baby }
+            "baby" -> (home.cameras + home.others).any { it.baby }
+            "devices" -> home.others.any { !it.baby }
+            else -> true
+        }
+    }
+    val first = tabs.first().key
+    val tab = if (tabs.any { it.key == tab }) tab else first
+    androidx.activity.compose.BackHandler(enabled = tab != first) { onTab(first) }
     val page: @Composable (Modifier) -> Unit = { m ->
         Box(m) {
             holder.SaveableStateProvider(tab) {
                 when (tab) {
                     "events" -> EventsScreen(model, onPlay = { e -> onOpen(e.sn, "playback", e) }, onPeople = { onOpen("", "people", null) })
                     "settings" -> SettingsPage(model)
-                    else -> HomeScreen(model, onOpen = onOpen)
+                    else -> HomeScreen(model, group = tab, onOpen = onOpen)
                 }
             }
         }
@@ -92,7 +109,7 @@ fun MainTabs(
         val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         if (maxWidth >= 600.dp) {
             Row(Modifier.fillMaxSize()) {
-                Rail(tab, onTab)
+                Rail(tabs, tab, onTab)
                 // (The rail makes room for the start edge's insets: the page doesn't again.)
                 CompositionLocalProvider(LocalBottomClearance provides nav, LocalConsumedInsets provides WindowInsets.safeDrawing.only(WindowInsetsSides.Start)) {
                     page(Modifier.weight(1f).fillMaxHeight())
@@ -108,7 +125,7 @@ fun MainTabs(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, C.bg.copy(alpha = 0.85f), C.bg))),
             )
             FloatingBar(
-                tab, onTab,
+                tabs, tab, onTab,
                 Modifier.align(Alignment.BottomCenter)
                     .insetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(start = 16.dp, end = 16.dp, bottom = BAR_GAP),
@@ -122,14 +139,14 @@ private val BAR_GAP = 10.dp
 
 /** A rounded, slightly see-through capsule: icon over label, the chosen tab lit in the accent under a soft pill. */
 @Composable
-private fun FloatingBar(tab: String, onTab: (String) -> Unit, modifier: Modifier) {
+private fun FloatingBar(tabs: List<Tab>, tab: String, onTab: (String) -> Unit, modifier: Modifier) {
     val shape = RoundedCornerShape(BAR_HEIGHT / 2)
     BoxWithConstraints(
-        modifier.widthIn(max = 420.dp).fillMaxWidth().height(BAR_HEIGHT).clip(shape)
+        modifier.widthIn(max = 140.dp * tabs.size).fillMaxWidth().height(BAR_HEIGHT).clip(shape)
             .background(C.panel.copy(alpha = 0.97f)).border(1.dp, Color(0x1AFFFFFF), shape).padding(5.dp),
     ) {
-        val slot = maxWidth / TABS.size
-        val index = TABS.indexOfFirst { it.key == tab }.coerceAtLeast(0)
+        val slot = maxWidth / tabs.size
+        val index = tabs.indexOfFirst { it.key == tab }.coerceAtLeast(0)
         val x by animateDpAsState(slot * index, spring(dampingRatio = 0.8f, stiffness = 500f), label = "pill")
         // The pill slides between tabs.
         Box(
@@ -137,7 +154,7 @@ private fun FloatingBar(tab: String, onTab: (String) -> Unit, modifier: Modifier
                 .background(C.accent.copy(alpha = 0.16f)),
         )
         Row(Modifier.fillMaxSize()) {
-            for (t in TABS) {
+            for (t in tabs) {
                 val on = t.key == tab
                 val tint by animateColorAsState(if (on) C.accent else C.muted, label = "tint")
                 Column(
@@ -160,7 +177,7 @@ private fun FloatingBar(tab: String, onTab: (String) -> Unit, modifier: Modifier
 
 /** Unfolded: a slim rail down the side, same look as the bar. */
 @Composable
-private fun Rail(tab: String, onTab: (String) -> Unit) {
+private fun Rail(tabs: List<Tab>, tab: String, onTab: (String) -> Unit) {
     Column(
         // The panel runs under the cutout / bars; the 84 dp of tabs start after them (padding before the width,
         // so the rail grows by the inset instead of squeezing the labels).
@@ -170,7 +187,7 @@ private fun Rail(tab: String, onTab: (String) -> Unit) {
             .padding(vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        for ((i, t) in TABS.withIndex()) {
+        for ((i, t) in tabs.withIndex()) {
             if (t.key == "settings") Spacer(Modifier.weight(1f)) // settings sits at the bottom
             else if (i > 0) Spacer(Modifier.height(8.dp))
             val on = t.key == tab

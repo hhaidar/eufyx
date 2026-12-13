@@ -309,6 +309,9 @@ function paramText(v) {
   return t;
 }
 
+/** eufy's Smart Sock (T8340) and its base (T8351): the SDK files them as cameras, as the native apps once did. */
+const isSock = (model) => /^T83(40|51)/i.test(String(model ?? "").trim());
+
 async function listDevices({ fresh = false } = {}) {
   requireClient();
   // The cached list (a minute at most): every open tab polls this. The page's own refresh asks for a fresh one.
@@ -321,7 +324,8 @@ async function listDevices({ fresh = false } = {}) {
         sn: d.sn,
         name: nameOverrides.get(d.sn)?.name || d.name || d.sn,
         model: d.model,
-        deviceClass: d.deviceClass,
+        deviceClass: isSock(d.model) ? "sock" : d.deviceClass,
+        category: d.category, // eufy's product line: "eufy_security", or "eufy_care" (eufy Baby)
         stationSn: d.stationSn,
         motion: motionOf(d), // the card's quick motion-detection switch
       };
@@ -332,8 +336,8 @@ async function listDevices({ fresh = false } = {}) {
           ...base,
           capabilities: dev.capabilities,
           properties: primitiveProps(dev.getProperties()),
-          canLive: typeof cam?.recordFragments === "function",
-          canSnapshot: typeof cam?.snapshotStored === "function" || typeof cam?.snapshotLive === "function",
+          canLive: !isSock(d.model) && typeof cam?.recordFragments === "function",
+          canSnapshot: !isSock(d.model) && (typeof cam?.snapshotStored === "function" || typeof cam?.snapshotLive === "function"),
         };
       } catch (e) {
         return { ...base, capabilities: [], properties: {}, error: errMsg(e) };

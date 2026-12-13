@@ -16,7 +16,11 @@ notification registration and settings), so it is left as is for now.
 
 - **Home**: a card per camera with its latest event picture, state, signal, battery, a power switch, a snooze bell
   and Live · Playback · Events; eufy's own product pictures and names; locks, HomeBases and other devices below.
-  Cards can be reordered.
+  Cards can be reordered. Up to three tabs, each shown only when it has something in it: Cameras (security cameras),
+  Baby (eufy Baby's monitors, then the Smart Sock and its base) and Devices (the rest), split by the cloud record's
+  `category` ("eufy_care"; a cached list without it goes by model, T83xx). A camera is offline with no Wi-Fi at all or
+  when the cloud's 1131 (`deviceStatus`) is false (a camera without a HomeBase out of reach keeps its last signal
+  reading). The zoom rail shows only on a camera that zooms its own lens (6204 / 6205, the S4); others pinch.
 - **Player**: live and the recordings in one view. A timeline with the playhead fixed in the middle; today's right
   end is live. 24/7 playback with pause/resume, scrubbing and speeds 1–16×; event clips for cameras without 24/7.
   Pinch zoom, Local / Remote / Relay badge, picture-in-picture, full screen (the header's button: only the picture;
@@ -210,8 +214,11 @@ written is found by its file and followed until it ends (`EventPlayback.openUnde
   zoom, turn speed and presets; go-anywhere aiming, tracking, linkage, calibration, cruise, the default angle and the
   lens picker stay the S4's. None of this has met the hardware.
 - **Standalone cameras** (no HomeBase: the camera is its own station): listed as cameras, reached over their own
-  P2P id, live view with the SDK's own-session start over the camera's one session (level-2 only). Untested;
-  events, 24/7 and settings on them use the HomeBase paths and may not answer. Talkback is not ported.
+  P2P id, live view with the SDK's own-session start over the camera's one session, sealed as the session allows
+  (level-2, level-1 for a camera whose key exchange is the RSA kind, in the clear, or the refused form). Live
+  checked on a T8354 (level-1) on the Mac app, which shares the protocol logic: a picture in ~0.6 s. A stall waits
+  10 s before a new stream (the camera takes one viewer). Events, 24/7 and settings on them use the HomeBase paths
+  and may not answer. Talkback is not ported.
 
 ## Testing on the emulator
 
