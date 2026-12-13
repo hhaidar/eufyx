@@ -119,6 +119,9 @@ pub(crate) fn to_info(raw: Value, params: BTreeMap<i32, String>) -> Option<Devic
         Some(s) => s.capabilities.iter().map(|c| c.to_string()).collect(),
         None => fallback_capabilities(if kind == DeviceKind::Camera { Some("camera") } else { codec }, &params),
     };
+    // "zoom": the camera zooms a second (telephoto) lens itself, as the SDK's `hasZoomEvidence`: it reports 6204 / 6205.
+    // A one-lens pan/tilt camera (a baby monitor, an indoor cam) doesn't; the player zooms its picture instead.
+    if kind == DeviceKind::Camera && [6204, 6205].iter().any(|p| params.contains_key(p)) { caps.insert("zoom".into()); }
     // "power": the card's on/off switch is offered (see control::power_wire).
     if kind == DeviceKind::Camera && control::power_wire(&model, station != sn, j::i(raw.get("device_type"))).is_some() { caps.insert("power".into()); }
     let name = j::s(raw.get("device_name")).filter(|n| !n.is_empty())

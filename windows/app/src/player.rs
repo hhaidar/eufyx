@@ -319,6 +319,7 @@ impl Controller {
     /// Live can be shown: the camera is on.
     pub fn can_live(&self) -> bool { self.device.as_ref().map(|d| d.state() == CameraState::On).unwrap_or(true) }
     pub fn has_ptz(&self) -> bool { self.device.as_ref().map(|d| d.has_ptz()).unwrap_or(false) }
+    pub fn has_zoom(&self) -> bool { self.device.as_ref().map(|d| d.has_zoom()).unwrap_or(false) }
     /// Playback as a day timeline (24/7 footage to scrub through), else the day's events as clips.
     pub fn timeline_view(&self) -> bool { self.continuous || !self.ranges.is_empty() }
 

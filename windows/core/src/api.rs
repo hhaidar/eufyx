@@ -55,6 +55,8 @@ impl Device {
         else { CameraState::On }
     }
     pub fn has_ptz(&self) -> bool { self.capabilities.contains("ptz") }
+    /// The camera zooms itself (a telephoto lens, the S4's); otherwise only the picture can be zoomed.
+    pub fn has_zoom(&self) -> bool { self.capabilities.contains("zoom") || self.dual_lens() }
     /// One of eufy Baby's products (baby monitors, the Smart Sock and its base): the cloud files them under
     /// "eufy_care". Without a category, by model: every one of theirs is a T83xx, and no security device is.
     pub fn baby(&self) -> bool {
