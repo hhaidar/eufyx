@@ -207,14 +207,14 @@ button.route-badge:hover { filter: brightness(1.2); }
 
 .tabbar {
   display: none; position: fixed; z-index: 20; left: 16px; right: 16px; bottom: calc(10px + env(safe-area-inset-bottom));
-  max-width: 420px; margin: 0 auto; height: 62px; padding: 5px; border-radius: 31px;
+  max-width: calc(140px * var(--n, 3)); margin: 0 auto; height: 62px; padding: 5px; border-radius: 31px;
   background: rgb(21 24 30 / 0.97); border: 1px solid rgb(255 255 255 / 0.1); box-shadow: 0 10px 34px rgb(0 0 0 / 0.5);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
 }
 .tabbar .nav-item { flex: 1; width: auto; border-radius: 26px; position: relative; z-index: 1; justify-content: center; padding: 0; }
 .tabbar .nav-item:hover, .tabbar .nav-item.on { background: none; }
 .tab-pill {
-  position: absolute; top: 5px; bottom: 5px; width: calc((100% - 10px) / 3); left: calc(5px + var(--i, 0) * (100% - 10px) / 3);
+  position: absolute; top: 5px; bottom: 5px; width: calc((100% - 10px) / var(--n, 3)); left: calc(5px + var(--i, 0) * (100% - 10px) / var(--n, 3));
   border-radius: 26px; background: var(--accent-soft); transition: left 0.38s cubic-bezier(0.3, 1.25, 0.5, 1);
 }
 

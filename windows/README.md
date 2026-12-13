@@ -26,10 +26,12 @@ Windows 11's rounded corners, so the frame and the app read as one surface.
 
 **Cameras tab (home).** A card per camera: the latest event picture, state, signal, battery, a power switch, a
 motion-detection switch, a snooze bell for its notifications, and Live · Playback · Events. Drag a card to reorder
-(the order is saved). eufy Baby's monitors (models T83xx) have their own heading after the security cameras; the Smart
-Sock and its base are devices, not cameras. A camera is offline with no Wi-Fi at all or when the cloud's 1131
-(`deviceStatus`) is false (a camera without a HomeBase out of reach keeps its last signal reading). Locks, HomeBases
-and other devices are listed below the cameras. The home screen as last seen
+(the order is saved). The devices are in up to three tabs, each shown only when it has something in it: Cameras
+(security cameras), Baby (eufy Baby's monitors, then the Smart Sock and its base as tiles) and Devices (HomeBases,
+locks and the rest). The split is the cloud record's `category` ("eufy_care" is eufy Baby; a cached list without it
+goes by model, T83xx). A camera is offline with no Wi-Fi at all or when the cloud's 1131 (`deviceStatus`) is false (a
+camera without a HomeBase out of reach keeps its last signal reading). The zoom buttons zoom the camera's own lens only
+where it has one (the S4: params 6204 / 6205, as the SDK's `hasZoomEvidence`); elsewhere they zoom the picture. The home screen as last seen
 is cached, so it appears at once on launch.
 
 **Player.** Live and the recordings are one view. The timeline keeps the playhead fixed in the middle and the day

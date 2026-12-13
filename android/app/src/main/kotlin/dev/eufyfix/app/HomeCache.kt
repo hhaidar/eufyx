@@ -28,6 +28,7 @@ class HomeCache(context: Context) {
                 channel = if (o.has("channel")) o.getInt("channel") else null,
                 capabilities = o.optJSONArray("capabilities")?.let { c -> (0 until c.length()).map { c.getString(it) }.toSet() } ?: emptySet(),
                 props = props,
+                category = o.optString("category").ifEmpty { null },
             )
         }
     } catch (_: Exception) { null }
@@ -38,6 +39,7 @@ class HomeCache(context: Context) {
             put("sn", d.sn); put("name", d.name); put("model", d.model); put("kind", d.kind.name)
             d.stationSn?.let { put("stationSn", it) }
             d.channel?.let { put("channel", it) }
+            d.category?.let { put("category", it) }
             put("capabilities", JSONArray(d.capabilities.toList()))
             put("props", JSONObject().apply {
                 for ((k, v) in d.props) if (v == null || v is Number || v is Boolean || v is String) put(k, v ?: JSONObject.NULL)

@@ -16,9 +16,11 @@ notification registration and settings), so it is left as is for now.
 
 - **Home**: a card per camera with its latest event picture, state, signal, battery, a power switch, a snooze bell
   and Live · Playback · Events; eufy's own product pictures and names; locks, HomeBases and other devices below.
-  Cards can be reordered. eufy Baby's monitors (models T83xx) have their own heading after the security cameras; the
-  Smart Sock and its base are devices, not cameras. A camera is offline with no Wi-Fi at all or when the cloud's 1131
-  (`deviceStatus`) is false (a camera without a HomeBase out of reach keeps its last signal reading).
+  Cards can be reordered. Up to three tabs, each shown only when it has something in it: Cameras (security cameras),
+  Baby (eufy Baby's monitors, then the Smart Sock and its base) and Devices (the rest), split by the cloud record's
+  `category` ("eufy_care"; a cached list without it goes by model, T83xx). A camera is offline with no Wi-Fi at all or
+  when the cloud's 1131 (`deviceStatus`) is false (a camera without a HomeBase out of reach keeps its last signal
+  reading). The zoom rail shows only on a camera that zooms its own lens (6204 / 6205, the S4); others pinch.
 - **Player**: live and the recordings in one view. A timeline with the playhead fixed in the middle; today's right
   end is live. 24/7 playback with pause/resume, scrubbing and speeds 1–16×; event clips for cameras without 24/7.
   Pinch zoom, Local / Remote / Relay badge, picture-in-picture, full screen (the header's button: only the picture;

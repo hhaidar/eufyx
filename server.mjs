@@ -325,6 +325,7 @@ async function listDevices({ fresh = false } = {}) {
         name: nameOverrides.get(d.sn)?.name || d.name || d.sn,
         model: d.model,
         deviceClass: isSock(d.model) ? "sock" : d.deviceClass,
+        category: d.category, // eufy's product line: "eufy_security", or "eufy_care" (eufy Baby)
         stationSn: d.stationSn,
         motion: motionOf(d), // the card's quick motion-detection switch
       };

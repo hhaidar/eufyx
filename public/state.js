@@ -38,9 +38,9 @@ export function notify(kind, detail) {
 }
 
 export const isCamera = (d) => !!(d && (d.canLive || d.canSnapshot));
-/** One of eufy Baby's products (baby monitors, the Smart Sock and its base): every model of theirs is a T83xx, and no
- * security camera is. */
-export const isBaby = (d) => String(d?.model ?? "").trim().toUpperCase().startsWith("T83");
+/** One of eufy Baby's products (baby monitors, the Smart Sock and its base): the cloud files them under "eufy_care".
+ * Without a category, by model: every one of theirs is a T83xx, and no security device is. */
+export const isBaby = (d) => d?.category ? d.category === "eufy_care" : String(d?.model ?? "").trim().toUpperCase().startsWith("T83");
 export const isHomeBase = (d) => d?.deviceClass === "homebase";
 export const isLock = (d) => !!d?.capabilities?.includes("lock");
 export const hasPtz = (d) => !!d?.capabilities?.includes("ptz");

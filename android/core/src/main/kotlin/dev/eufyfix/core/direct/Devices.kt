@@ -115,7 +115,10 @@ internal object DeviceMapper {
         val kind = CLASS_BY_CODEC[codec] ?: if (codec == null) guessKind(parent, sn) else DeviceKind.OTHER
         val specCaps = specs?.capabilities ?: fallbackCapabilities(if (kind == DeviceKind.CAMERA) "camera" else codec, params)
         // "power": the card's on/off switch is offered (see Control.powerWire).
-        val caps = if (kind == DeviceKind.CAMERA && Control.powerWire(model, station != sn, raw["device_type"].int) != null) specCaps + "power" else specCaps
+        val powerCaps = if (kind == DeviceKind.CAMERA && Control.powerWire(model, station != sn, raw["device_type"].int) != null) specCaps + "power" else specCaps
+        // "zoom": the camera zooms a second (telephoto) lens itself, as the SDK's `hasZoomEvidence`: it reports 6204 /
+        // 6205. A one-lens pan/tilt camera (a baby monitor, an indoor cam) doesn't; the player zooms its picture instead.
+        val caps = if (kind == DeviceKind.CAMERA && (6204 in params || 6205 in params)) powerCaps + "zoom" else powerCaps
         val name = raw["device_name"].str?.takeIf { it.isNotEmpty() } ?: raw["device_alias_name"].str?.takeIf { it.isNotEmpty() } ?: sn
         // The house's clock (a POSIX rule, e.g. "EST5EDT,M3.2.0,M11.1.0|…"): see HomeTime.
         val base = Properties.resolve(model, params) + ("timeZone" to raw["time_zone"].str?.takeIf { it.isNotBlank() })
@@ -124,6 +127,7 @@ internal object DeviceMapper {
         val dev = Device(
             sn = sn, name = name, model = model, kind = kind, stationSn = station,
             channel = channel, capabilities = caps, props = props,
+            category = raw["category"].str?.takeIf { it.isNotEmpty() },
         )
         return DeviceInfo(dev, raw, station, channel, raw["p2p_did"].str, raw["member"]["admin_user_id"].str, params)
     }

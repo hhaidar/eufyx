@@ -85,25 +85,33 @@ import androidx.compose.animation.core.VectorConverter
 
 private val WIRED_MODELS = setOf("T8172", "T8600")
 
+/**
+ * The Cameras, Baby and Devices tabs (`group`: "cameras", "baby" or "devices"): the security cameras' cards; eufy Baby's
+ * monitors' cards, then its other devices (the Smart Sock and its base) as tiles; or the other devices' tiles.
+ */
 @Composable
-fun HomeScreen(model: AppModel, onOpen: (sn: String, tab: String, event: RecordedEvent?) -> Unit) {
+fun HomeScreen(model: AppModel, group: String = "cameras", onOpen: (sn: String, tab: String, event: RecordedEvent?) -> Unit) {
     val state by model.home.collectAsStateWithLifecycle()
     // Camera order: press and hold a card, then drag it. Saved on this phone; cameras added later go last.
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val order = remember { androidx.compose.runtime.mutableStateListOf<String>().apply { addAll(model.settings.cameraOrder) } }
     val cams = remember(state.cameras, order.toList()) {
-        // Security cameras first, then eufy Baby's monitors under their own heading.
+        // All the cameras, security cameras first, then eufy Baby's monitors (the saved order keeps both).
         state.cameras.sortedWith(compareBy<Device>({ it.baby }, { order.indexOf(it.sn).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it.name.lowercase() }))
     }
     val (security, baby) = cams.partition { !it.baby }
+    val shown = when (group) { "baby" -> baby; "devices" -> emptyList(); else -> security }
     val currentCams by androidx.compose.runtime.rememberUpdatedState(cams)
     // Other devices: HomeBases first, then by kind and name, until arranged the same way (keys "o" + serial).
     val otherOrder = remember { androidx.compose.runtime.mutableStateListOf<String>().apply { addAll(model.settings.otherOrder) } }
     val others = remember(state.others, otherOrder.toList()) { sortOthers(state.others, otherOrder) }
+    // The tiles this tab shows: eufy Baby's on the Baby tab, the rest on Devices (the saved order keeps both).
+    val shownOthers = when (group) { "baby" -> others.filter { it.baby }; "devices" -> others.filter { !it.baby }; else -> emptyList() }
     val currentOthers by androidx.compose.runtime.rememberUpdatedState(others)
+    val currentShownOthers by androidx.compose.runtime.rememberUpdatedState(shownOthers)
     /** The keys a held item moves among: the security cameras', the baby monitors' or the other devices'. */
     fun groupOf(key: String?): List<String> {
-        val held = currentCams.firstOrNull { it.sn == key } ?: return if (key == null) currentCams.map { it.sn } else currentOthers.map { "o" + it.sn }
+        val held = currentCams.firstOrNull { it.sn == key } ?: return if (key == null) currentCams.map { it.sn } else currentShownOthers.map { "o" + it.sn }
         return currentCams.filter { it.baby == held.baby }.map { it.sn }
     }
     // Reordering. Everything is in the list's own coordinates (the ones its layout info uses): `want` is where the
@@ -140,8 +148,10 @@ fun HomeScreen(model: AppModel, onOpen: (sn: String, tab: String, event: Recorde
             order.clear()
             order.addAll(if (cam.baby) rest + list else list + rest)
         } else {
+            // This tab's tiles in their new order, then the other tab's as they were.
+            val moved = list.map { it.removePrefix("o") }
             otherOrder.clear()
-            otherOrder.addAll(list.map { it.removePrefix("o") })
+            otherOrder.addAll(moved + currentOthers.map { it.sn }.filter { it !in moved })
         }
         gridState.requestScrollToItem(idx, off)
     }
@@ -284,12 +294,17 @@ fun HomeScreen(model: AppModel, onOpen: (sn: String, tab: String, event: Recorde
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "head") {
-                // "Cameras", and how many, on one line.
+                // The tab's title, and how many, on one line.
+                val (title, count) = when (group) {
+                    "baby" -> "Baby" to plural(baby.size + shownOthers.size, "device")
+                    "devices" -> "Devices" to plural(shownOthers.size, "device")
+                    else -> "Cameras" to plural(security.size, "camera")
+                }
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text("Cameras", style = androidx.compose.material3.MaterialTheme.typography.titleLarge, color = C.text, modifier = Modifier.weight(1f))
-                    GridEntry(model) { onOpen("", "grid", null) }
+                    Text(title, style = androidx.compose.material3.MaterialTheme.typography.titleLarge, color = C.text, modifier = Modifier.weight(1f))
+                    if (group != "devices") GridEntry(model) { onOpen("", "grid", null) }
                     Spacer(Modifier.width(10.dp))
-                    if (security.isNotEmpty()) Text(plural(security.size, "camera"), fontSize = 13.sp, color = C.muted, modifier = Modifier.padding(bottom = 3.dp))
+                    if (shown.isNotEmpty() || shownOthers.isNotEmpty()) Text(count, fontSize = 13.sp, color = C.muted, modifier = Modifier.padding(bottom = 3.dp))
                 }
             }
             state.error?.let { err ->
@@ -297,36 +312,27 @@ fun HomeScreen(model: AppModel, onOpen: (sn: String, tab: String, event: Recorde
                     Text("Couldn't load devices: $err", color = C.bad, fontSize = 13.sp)
                 }
             }
-            if (state.loading && state.cameras.isEmpty()) {
+            if (group == "cameras" && state.loading && state.cameras.isEmpty()) {
                 items(4, key = { "skel$it" }) { SkeletonCard() }
             }
-            for ((section, list) in listOf("security" to security, "baby" to baby)) {
-                if (list.isEmpty()) continue
-                if (section == "baby") item(span = { GridItemSpan(maxLineSpan) }, key = "babyHead") {
-                    Text("Baby monitors", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = C.text, modifier = Modifier.padding(top = 8.dp))
-                }
-                items(list, key = { it.sn }) { d ->
-                    Box(Modifier.then(if (dragging == d.sn || settling == d.sn) Modifier else Modifier.animateItem()).held(d.sn)) {
-                        CameraCard(
-                            d,
-                            state.pictures[d.sn],
-                            noPicture = d.sn in state.noPicture,
-                            continuous = model.recordsContinuously(d.sn),
-                            onOpen = { tab -> onOpen(d.sn, tab, null) },
-                            powerPending = model.powerPending[d.sn],
-                            onPower = { on, done -> model.setPower(d.sn, on, done) },
-                            snooze = { SnoozeButton(model, d.sn) },
-                            motion = { MotionButton(model, d.sn) },
-                        )
-                    }
+            items(shown, key = { it.sn }) { d ->
+                Box(Modifier.then(if (dragging == d.sn || settling == d.sn) Modifier else Modifier.animateItem()).held(d.sn)) {
+                    CameraCard(
+                        d,
+                        state.pictures[d.sn],
+                        noPicture = d.sn in state.noPicture,
+                        continuous = model.recordsContinuously(d.sn),
+                        onOpen = { tab -> onOpen(d.sn, tab, null) },
+                        powerPending = model.powerPending[d.sn],
+                        onPower = { on, done -> model.setPower(d.sn, on, done) },
+                        snooze = { SnoozeButton(model, d.sn) },
+                        motion = { MotionButton(model, d.sn) },
+                    )
                 }
             }
-            if (others.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "othersHead") {
-                    Text("Other devices", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = C.text, modifier = Modifier.padding(top = 8.dp))
-                }
+            if (shownOthers.isNotEmpty()) {
                 // Press and hold to reorder, like the cameras; a HomeBase opens its own page.
-                items(others, key = { "o" + it.sn }) { d ->
+                items(shownOthers, key = { "o" + it.sn }) { d ->
                     val k = "o" + d.sn
                     Box(Modifier.then(if (dragging == k || settling == k) Modifier else Modifier.animateItem()).held(k)) {
                         if (d.kind == DeviceKind.LOCK) LockCard(d) { onOpen(d.sn, "lock", null) }

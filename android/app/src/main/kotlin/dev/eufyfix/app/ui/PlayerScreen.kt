@@ -330,8 +330,9 @@ fun PlayerScreen(
                     val gapRight = with(density) { pr?.let { (boxW.toPx() - it.right).coerceAtLeast(0f).toDp() } ?: 0.dp }
                     val lift = if (below) panelH else if (side) 0.dp else stripH
                     // The PTZ lens's zoom rides above the joystick (or the pad), map-style, whenever that lens is in view.
-                    // (A one-lens pan/tilt camera's picture is all PTZ lens.)
-                    val zoomable = if (ctl.dualLens || LensView.stacked(vw, vh)) LensView.ptzVisible(ctl.lens, vw, vh) else ctl.device?.hasPtz == true && vw > 0
+                    // (A one-lens pan/tilt camera's picture is all PTZ lens.) Only on a camera that zooms itself: the SDK
+                    // offers it only there, and a baby monitor ignored it; its picture zooms with a pinch.
+                    val zoomable = if (ctl.dualLens || LensView.stacked(vw, vh)) LensView.ptzVisible(ctl.lens, vw, vh) else ctl.device?.hasPtz == true && ctl.device?.hasZoom == true && vw > 0
                     Column(
                         Modifier.align(Alignment.BottomEnd).padding(bottom = lift).clearOfCutout()
                             .padding(end = gapRight + 10.dp, bottom = 4.dp).fadeUnderCrosshair(),

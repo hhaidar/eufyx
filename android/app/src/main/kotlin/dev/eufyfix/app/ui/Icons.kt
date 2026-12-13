@@ -95,6 +95,7 @@ object Ic {
     /** "package" is a Kotlin keyword, so the name is written in backticks. */
     val `package` by lazy { icon("package", "M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M4 7.5l8 4.5 8-4.5", "M12 12v9", "M8 5.25l8 4.5") }
     val mic by lazy { icon("mic", "M12 3.5a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0v-5a3 3 0 0 0-3-3z", "M5.5 11a6.5 6.5 0 0 0 13 0", "M12 17.5v3") }
+    val baby by lazy { icon("baby", "M12 5.5a7.25 7.25 0 1 0 0 14.5a7.25 7.25 0 1 0 0-14.5z", "M12 5.5c0-1.6 1.4-2.4 2.6-1.7", "M9.5 11.8h.01M14.5 11.8h.01", "M10 15.2a2.8 2.8 0 0 0 4 0") }
     val face by lazy { icon("face", "M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17z", "M9 10h.01M15 10h.01", "M8.5 14.5a4.5 4.5 0 0 0 7 0") }
     val timer by lazy { icon("timer", "M12 6.5a7 7 0 1 0 0 14a7 7 0 1 0 0-14z", "M10 2.5h4M12 2.5v4", "M12 13.5l2.5-2.5") }
     val hourglass by lazy { icon("hourglass", "M6.5 3.5h11M6.5 20.5h11", "M8 3.5v2.8a4 4 0 0 0 1.6 3.2L12 11.5l2.4-2a4 4 0 0 0 1.6-3.2V3.5", "M8 20.5v-2.8a4 4 0 0 1 1.6-3.2L12 12.5l2.4 2a4 4 0 0 1 1.6 3.2v2.8") }

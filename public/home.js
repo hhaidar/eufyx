@@ -1,6 +1,6 @@
-// eufyX web — the Cameras page: a card per camera (picture, on/off switch, Live · Playback · Events, signal and
-// power), eufy Baby's monitors under their own heading, then the other devices (HomeBases first). Each group can be
-// rearranged by dragging; the order is saved in this browser.
+// eufyX web — the Cameras, Baby and Devices pages: a card per camera (picture, on/off switch, Live · Playback · Events,
+// signal and power) for the security cameras or eufy Baby's monitors, then that group's other devices as tiles
+// (HomeBases first). Each can be rearranged by dragging; the order is saved in this browser.
 
 import { h, ic, icon, prefs, plural, signalBars, batteryBadge, spinner, toast, devicePic } from "./util.js";
 import {
@@ -8,22 +8,25 @@ import {
 } from "./state.js";
 import { go } from "./router.js";
 
-export function homePage() {
+/** The group's title, and which cameras and other devices it shows. */
+export const GROUPS = {
+  cameras: { title: "Cameras", cam: (d) => !isBaby(d), other: () => false },
+  baby: { title: "Baby", cam: isBaby, other: isBaby },
+  devices: { title: "Devices", cam: () => false, other: (d) => !isBaby(d) },
+};
+
+/** `group`: "cameras" (security cameras), "baby" (eufy Baby's products) or "devices" (the other devices). */
+export function homePage(group = "cameras") {
+  const g = GROUPS[group];
   const grid = h("div.cam-grid", { role: "list" });
   const count = h("span.page-count");
-  const babyHead = h("h2.section-title", { hidden: true }, "Baby monitors");
-  const babyGrid = h("div.cam-grid", { role: "list" });
-  const othersHead = h("h2.section-title", { hidden: true }, "Other devices");
   const others = h("div.dev-grid", { role: "list" });
   const err = h("p.page-error", { hidden: true });
   const page = h(
     "div.page-inner.home",
-    h("div.page-head", h("h1.page-title", "Cameras"), count),
+    h("div.page-head", h("h1.page-title", g.title), count),
     err,
     grid,
-    babyHead,
-    babyGrid,
-    othersHead,
     others,
   );
 
@@ -31,14 +34,14 @@ export function homePage() {
   const tiles = new Map();
 
   function render() {
-    const cams = cameras();
-    if (store.error && !cams.length) {
+    const cams = cameras().filter(g.cam);
+    const oth = otherDevices().filter(g.other);
+    if (store.error && !store.devices.length) {
       err.hidden = false;
       err.textContent = `Couldn't load devices: ${store.error}`;
     } else err.hidden = true;
-    const security = cams.filter((d) => !isBaby(d));
-    const baby = cams.filter(isBaby);
-    count.textContent = security.length ? plural(security.length, "camera") : "";
+    const n = cams.length + oth.length;
+    count.textContent = n ? plural(n, group === "cameras" ? "camera" : "device") : "";
     if (!store.loaded) {
       if (!grid.querySelector(".cam-card")) grid.replaceChildren(...Array.from({ length: 4 }, skeletonCard));
       return;
@@ -58,13 +61,9 @@ export function homePage() {
       c.el.remove();
       cards.delete(sn);
     }
-    reorder(grid, security.map((d) => cards.get(d.sn).el));
-    reorder(babyGrid, baby.map((d) => cards.get(d.sn).el));
-    babyHead.hidden = babyGrid.hidden = !baby.length;
-    if (!cams.length && !grid.querySelector(".empty")) grid.replaceChildren(h("p.empty", "No cameras on this account."));
-
-    const oth = otherDevices();
-    othersHead.hidden = !oth.length;
+    reorder(grid, cams.map((d) => cards.get(d.sn).el));
+    grid.hidden = !cams.length;
+    others.hidden = !oth.length;
     const seenO = new Set();
     for (const d of oth) {
       seenO.add(d.sn);
@@ -89,15 +88,17 @@ export function homePage() {
   });
   render();
 
-  // The saved order is the security cameras', then the baby monitors'.
-  const camOrder = () => [grid, babyGrid].flatMap((g) => [...g.querySelectorAll(".cam-card")].map((n) => n.dataset.sn).filter(Boolean));
-  sortable(grid, ".cam-card", () => prefs.set("order.cameras", camOrder()));
-  sortable(babyGrid, ".cam-card", () => prefs.set("order.cameras", camOrder()));
-  sortable(others, ".dev-tile", (order) => prefs.set("order.others", order));
+  // One saved order for all the cameras (security first, then baby) and one for the other devices: this page's part
+  // in its new order, the rest as it was.
+  sortable(grid, ".cam-card", (order) => {
+    const rest = cameras().map((d) => d.sn).filter((sn) => !order.includes(sn));
+    prefs.set("order.cameras", group === "baby" ? [...rest, ...order] : [...order, ...rest]);
+  });
+  sortable(others, ".dev-tile", (order) => prefs.set("order.others", [...order, ...otherDevices().map((d) => d.sn).filter((sn) => !order.includes(sn))]));
 
   return {
     el: page,
-    title: "Cameras",
+    title: g.title,
     /** A detection on a camera: its card lights up for a moment. */
     flash(sn) {
       const c = cards.get(sn);

@@ -20,6 +20,11 @@ data class Device(
     val capabilities: Set<String>,
     /** Readable properties by SDK-style name (battery, wifiRssi, enabled, nightVision, …), primitive values. */
     val props: Map<String, Any?>,
+    /**
+     * The cloud record's `category`: eufy's product line, "eufy_security" or "eufy_care" (eufy Baby); null when
+     * unknown (a list cached before it was kept).
+     */
+    val category: String? = null,
 ) {
     val battery: Int? get() = (props["battery"] as? Number)?.toInt()
     val wifiRssi: Int? get() = (props["wifiRssi"] as? Number)?.toInt()
@@ -39,10 +44,12 @@ data class Device(
     /** A camera that is its own station (no HomeBase): it streams over its one session and takes one viewer at a time. */
     val ownStation: Boolean get() = stationSn == null || stationSn == sn
     /**
-     * One of eufy Baby's products (baby monitors, the Smart Sock and its base): every model of theirs is a T83xx, and
-     * no security camera is.
+     * One of eufy Baby's products (baby monitors, the Smart Sock and its base): the cloud files them under
+     * "eufy_care". Without a category, by model: every one of theirs is a T83xx, and no security device is.
      */
-    val baby: Boolean get() = model.trim().uppercase().startsWith("T83")
+    val baby: Boolean get() = category?.let { it == "eufy_care" } ?: model.trim().uppercase().startsWith("T83")
+    /** The camera zooms itself (a telephoto lens, the S4's); otherwise only the picture can be zoomed. */
+    val hasZoom: Boolean get() = "zoom" in capabilities || dualLens
     /**
      * The eufyCam S4 (T8172): two lenses in one picture, and the pan/tilt extras built and measured on it alone
      * (go-anywhere aim, tracking, linkage, calibration, cruise, default angle). Other pan/tilt cameras get the pad,
