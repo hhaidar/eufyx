@@ -133,7 +133,8 @@ pub(crate) fn to_info(raw: Value, params: BTreeMap<i32, String>) -> Option<Devic
     if kind == DeviceKind::Lock {
         props.insert("lockState".into(), params.get(&6000).map(|v| PropValue::Str(v.clone())).unwrap_or(PropValue::Null));
     }
-    let device = Device { sn: sn.clone(), name, model, kind, station_sn: Some(station.clone()), channel, capabilities: caps, props };
+    let category = j::s(raw.get("category")).filter(|c| !c.is_empty());
+    let device = Device { sn: sn.clone(), name, model, kind, station_sn: Some(station.clone()), channel, capabilities: caps, props, category };
     Some(DeviceInfo {
         device,
         station_sn: station,

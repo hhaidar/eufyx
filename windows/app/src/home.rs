@@ -1,6 +1,6 @@
 //! The Cameras, Baby and Devices tabs (Android's HomeScreen.kt): a responsive grid of camera cards (latest picture,
 //! state, signal, battery, the power switch, Live · Playback · Events) for the security cameras or eufy Baby's
-//! monitors, or the other devices' tiles. Drag a card to reorder (saved).
+//! monitors, then that group's other devices as tiles. Drag a card to reorder (saved).
 
 use std::time::{Duration, Instant};
 
@@ -75,7 +75,8 @@ struct Drag {
     key: Option<String>,
 }
 
-/// Which of the home tabs: the security cameras, eufy Baby's monitors (models T83xx), or the other devices.
+/// Which of the home tabs: the security cameras, eufy Baby's products (its monitors, then the Smart Sock and its
+/// base), or the other devices.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Group { Cameras, Baby, Devices }
 
@@ -98,11 +99,14 @@ pub fn show(ui: &mut Ui, m: &mut Model, updates: &mut crate::updates::Updater, g
 
     let cams = sorted_cameras(m);
     let (security, baby): (Vec<usize>, Vec<usize>) = cams.iter().partition(|&&i| !m.home.cameras[i].baby());
-    let others = if group == Group::Devices { sort_others(&m.home.others, &m.settings.other_order()) } else { Vec::new() };
+    let others: Vec<usize> = match group {
+        Group::Cameras => Vec::new(),
+        g => sort_others(&m.home.others, &m.settings.other_order()).into_iter().filter(|&i| m.home.others[i].baby() == (g == Group::Baby)).collect(),
+    };
     let shown = match group { Group::Cameras => security.clone(), Group::Baby => baby.clone(), Group::Devices => Vec::new() };
     let (title, count) = match group {
         Group::Cameras => ("Cameras", (!security.is_empty()).then(|| crate::util::plural(security.len(), "camera"))),
-        Group::Baby => ("Baby monitors", (!baby.is_empty()).then(|| crate::util::plural(baby.len(), "monitor"))),
+        Group::Baby => ("Baby", (!baby.is_empty() || !others.is_empty()).then(|| crate::util::plural(baby.len() + others.len(), "device"))),
         Group::Devices => ("Devices", (!others.is_empty()).then(|| crate::util::plural(others.len(), "device"))),
     };
     let drag_id = Id::unique("home-drag");
@@ -181,6 +185,9 @@ pub fn show(ui: &mut Ui, m: &mut Model, updates: &mut crate::updates::Updater, g
         }
 
         if !others.is_empty() {
+            if !shown.is_empty() {
+                ui.add_space(gap);
+            }
             let rects = grid(ui, others.len(), 62.0);
             let os = &m.home.others;
             for (&i, r) in others.iter().zip(rects.iter()) {

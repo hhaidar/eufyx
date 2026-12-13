@@ -37,6 +37,9 @@ pub struct Device {
     pub capabilities: BTreeSet<String>,
     /// Readable properties by SDK-style name (battery, wifiRssi, enabled, nightVision, timeZone, continuousRecording, ...).
     pub props: BTreeMap<String, PropValue>,
+    /// The cloud record's `category`: eufy's product line, "eufy_security" or "eufy_care" (eufy Baby); None when
+    /// unknown (a list cached before it was kept).
+    pub category: Option<String>,
 }
 
 impl Device {
@@ -52,9 +55,14 @@ impl Device {
         else { CameraState::On }
     }
     pub fn has_ptz(&self) -> bool { self.capabilities.contains("ptz") }
-    /// One of eufy Baby's products (baby monitors, the Smart Sock and its base): every model of theirs is a T83xx, and
-    /// no security camera is.
-    pub fn baby(&self) -> bool { self.model.trim().to_uppercase().starts_with("T83") }
+    /// One of eufy Baby's products (baby monitors, the Smart Sock and its base): the cloud files them under
+    /// "eufy_care". Without a category, by model: every one of theirs is a T83xx, and no security device is.
+    pub fn baby(&self) -> bool {
+        match &self.category {
+            Some(c) => c == "eufy_care",
+            None => self.model.trim().to_uppercase().starts_with("T83"),
+        }
+    }
     /// A camera that is its own station (no HomeBase): it streams over its one session and takes one viewer at a time.
     pub fn own_station(&self) -> bool { self.station_sn.as_deref().is_none_or(|s| s == self.sn) }
     /// The eufyCam S4 (T8172): two lenses in one picture, and the pan/tilt extras built and measured on it alone
@@ -430,7 +438,7 @@ mod tests {
         Device {
             sn: "T0000P1000000000".into(), name: "Test".into(), model: model.into(), kind: DeviceKind::Camera,
             station_sn: None, channel: None, capabilities: BTreeSet::new(),
-            props: props.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+            props: props.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(), category: None,
         }
     }
 
@@ -449,5 +457,9 @@ mod tests {
         assert!(device("T8354", &[]).baby());
         assert!(device("T8340", &[]).baby());
         assert!(!device("T8172", &[]).baby());
+        // The cloud's category decides when it is known.
+        let care = |model: &str, c: &str| Device { category: Some(c.into()), ..device(model, &[]) };
+        assert!(care("T8999", "eufy_care").baby());
+        assert!(!care("T8354", "eufy_security").baby());
     }
 }

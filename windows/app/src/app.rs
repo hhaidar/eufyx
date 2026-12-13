@@ -18,9 +18,9 @@ use crate::widgets::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Cameras,
-    /// eufy Baby's monitors: shown only when the account has one.
+    /// eufy Baby's products (monitors, the Smart Sock and its base).
     Baby,
-    /// The other devices (HomeBases, locks, …): shown only when the account has one.
+    /// The other devices (HomeBases, locks, …).
     Devices,
     Events,
     Settings,
@@ -466,11 +466,16 @@ impl App {
         let mut child = root.new_child(egui::UiBuilder::new().max_rect(page_rect).id_salt(("tab", self.tab as u8)));
         child.set_clip_rect(page_rect);
         self.model.events_watched = self.tab == Tab::Events;
-        // The tabs offered: Baby and Devices only when there is something to show (a tab gone falls back to Cameras).
-        let has_baby = self.model.home.cameras.iter().any(|d| d.baby());
-        let has_devices = !self.model.home.others.is_empty();
-        if (self.tab == Tab::Baby && !has_baby) || (self.tab == Tab::Devices && !has_devices) {
-            self.tab = Tab::Cameras;
+        // The device tabs offered: each only when it has something to show (before the list is in, Cameras). A tab
+        // gone falls back to the first one offered.
+        let h = &self.model.home;
+        let loaded = !h.cameras.is_empty() || !h.others.is_empty();
+        let has_cameras = !loaded || h.cameras.iter().any(|d| !d.baby());
+        let has_baby = h.cameras.iter().chain(h.others.iter()).any(|d| d.baby());
+        let has_devices = h.others.iter().any(|d| !d.baby());
+        let offered = |t: Tab| match t { Tab::Cameras => has_cameras, Tab::Baby => has_baby, Tab::Devices => has_devices, _ => true };
+        if !offered(self.tab) {
+            self.tab = [Tab::Cameras, Tab::Baby, Tab::Devices].into_iter().find(|&t| offered(t)).unwrap_or(Tab::Events);
         }
         match self.tab {
             Tab::Cameras | Tab::Baby | Tab::Devices => {
@@ -505,12 +510,12 @@ impl App {
         }
         // The rail, or the floating bar.
         let tabs: Vec<(Tab, &str, Icon)> = [
-            (Tab::Cameras, "Cameras", Icon::Cams, true),
-            (Tab::Baby, "Baby", Icon::Baby, has_baby),
-            (Tab::Devices, "Devices", Icon::Base, has_devices),
-            (Tab::Events, "Events", Icon::Bell, true),
-            (Tab::Settings, "Settings", Icon::Settings, true),
-        ].into_iter().filter(|t| t.3).map(|(t, l, i, _)| (t, l, i)).collect();
+            (Tab::Cameras, "Cameras", Icon::Cams),
+            (Tab::Baby, "Baby", Icon::Baby),
+            (Tab::Devices, "Devices", Icon::Base),
+            (Tab::Events, "Events", Icon::Bell),
+            (Tab::Settings, "Settings", Icon::Settings),
+        ].into_iter().filter(|t| offered(t.0)).collect();
         if wide {
             let rail = Rect::from_min_size(full.min, Vec2::new(rail_w, full.height()));
             root.painter().rect_filled(rail, 0, PANEL);

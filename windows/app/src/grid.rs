@@ -789,7 +789,7 @@ mod tests {
     use super::*;
 
     fn cam(sn: &str, model: &str) -> Device {
-        Device { sn: sn.into(), name: sn.into(), model: model.into(), kind: eufy_core::DeviceKind::Camera, station_sn: None, channel: None, capabilities: Default::default(), props: Default::default() }
+        Device { sn: sn.into(), name: sn.into(), model: model.into(), kind: eufy_core::DeviceKind::Camera, station_sn: None, channel: None, capabilities: Default::default(), props: Default::default(), category: None }
     }
 
     #[test]
